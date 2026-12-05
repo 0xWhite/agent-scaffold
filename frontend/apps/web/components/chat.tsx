@@ -1,0 +1,873 @@
+"use client";
+
+import { Avatar, AvatarFallback } from "./ui/avatar";
+import { HistoryRow } from "./history-row";
+import { ChatAttachments, type PendingUpload } from "./chat-attachments";
+import { Alert } from "./ui/feedback";
+import { restoreFocusWithoutTooltip } from "./ui/tooltip";
+import { api, ApiError, fetchCapabilities, getErrorMessage, hasModule, isActive, json, onUnauthorized, SITE_CONFIG, type Account, type AgentSkill, type Artifact, type Attachment, type Capabilities, type Detail, type Execution, type ExecutionApproval, type InteractiveUiPayload, type LibraryItem, type HistoryEntry, type Points, type ResolvedUserInput, type Target, type TodoItem, type TodoListPayload, type Turn } from "@zomeli/api";
+import { ArrowRight, BookOpen, Brain, ChevronDown, ChevronRight, Coins, FileText, FolderOpen, Images, LayoutGrid, Lightbulb, Menu, PanelRightOpen, Plus, Quote, Sparkles, X } from "lucide-react";
+import dynamic from "next/dynamic";
+import Image from "next/image";
+import { useCallback, useEffect, useRef, useState } from "react";
+import coverArt from "@/assets/starter/cover.webp";
+import draftArt from "@/assets/starter/draft.webp";
+import researchArt from "@/assets/starter/research.webp";
+import { sleepWithSignal, streamEvents, type EventFrame } from "@/lib/sse";
+import { AccountDialogs, type Sheet } from "./account-sheet";
+import { AuthLoadingScreen, AuthScreen, Brand } from "./auth-screen";
+import { ImageLightbox, type LightboxImage } from "./image-lightbox";
+import { Composer, type ComposerHandle } from "./composer";
+import { MessageList } from "./message-list";
+import { ThemeToggle } from "./theme";
+import { Button } from "./ui/button";
+import type { RunStep } from "./run-progress";
+
+const Library = dynamic(() => import("./library").then(m => m.Library), { ssr: false });
+const MaterialPicker = dynamic(() => import("./library").then(m => m.MaterialPicker), { ssr: false });
+const Workspace = dynamic(() => import("./workspace").then(m => m.Workspace), { ssr: false });
+const KnowledgeDialog = dynamic(() => import("./knowledge-dialog").then(m => m.KnowledgeDialog), { ssr: false });
+const SkillsDialog = dynamic(() => import("./skills-dialog").then(m => m.SkillsDialog), { ssr: false });
+const MemoryDialog = dynamic(() => import("./memory-dialog").then(m => m.MemoryDialog), { ssr: false });
+const ApprovalCard = dynamic(() => import("./approval-card").then(m => m.ApprovalCard), { ssr: false });
+
+const exampleIcons = { research: Lightbulb, draft: FileText, cover: Images };
+const exampleArt = { research: researchArt, draft: draftArt, cover: coverArt };
+const examples = SITE_CONFIG.starterExamples.map(item => ({
+  ...item,
+  Icon: exampleIcons[item.kind],
+  art: exampleArt[item.kind],
+}));
+
+function readSavedConversation(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("c")) return params.get("c");
+    return localStorage.getItem("zomeli.activeConversation");
+  } catch {
+    return null;
+  }
+}
+
+function saveActiveConversation(id: string, showLibrary = false) {
+  try {
+    localStorage.setItem("zomeli.activeConversation", id);
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("c", id);
+    else url.searchParams.delete("c");
+    if (showLibrary) url.searchParams.set("view", "library");
+    else url.searchParams.delete("view");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  } catch {
+    // Ignore storage/history errors in restricted contexts.
+  }
+}
+
+const blankChat: Detail = { pinned: false, id: "", title: "新对话", messages: [], artifacts: [], execution: null };
+const MAX_VIDEO_BYTES = 24_000_000;
+const MAX_FILE_BYTES = 8_000_000;
+const RETRY_DELAYS = [400, 1200, 2500];
+
+export function ChatApp() {
+  const [authState, setAuthState] = useState<"loading" | "authenticated" | "unauthenticated">("loading");
+  const [account, setAccount] = useState<Account | null>(null);
+  const [points, setPoints] = useState<Points | null>(null);
+  const [sessions, setSessions] = useState<HistoryEntry[]>([]);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const unsent = useRef<{ id?: Promise<string>; text: string; files: Attachment[] }>({ text: "", files: [] });
+  const [remove, setRemove] = useState<{id: string; title: string} | null>(null);
+  const [rename, setRename] = useState<HistoryEntry | null>(null);
+  const [newTitle, setNewTitle] = useState("");
+  const [editError, setEditError] = useState("");
+  const [editing, setEditing] = useState(false);
+  const actionOpener = useRef<HTMLButtonElement | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [quote, setQuote] = useState<{ execution: string; preview: string }>();
+  const [target, setTarget] = useState<Target>();
+  const [targetLabel, setTargetLabel] = useState("");
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState<{ id: string; steps: RunStep[] }>();
+  const [streaming, setStreaming] = useState<{ id: string; content: string; reasoning: string }>();
+  const [reconnecting, setReconnecting] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const stopAfterSubmit = useRef(false);
+  const [sending, setSending] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [library, setLibrary] = useState(false);
+  const [picker, setPicker] = useState(false);
+  const libraryOpener = useRef<HTMLButtonElement>(null);
+  const pickerOpener = useRef<HTMLButtonElement>(null);
+  const [mobileTab, setMobileTab] = useState<"chat" | "work">("chat");
+  const [showWorkspace, setShowWorkspace] = useState(false);
+  const [activeArtifact, setActiveArtifact] = useState("");
+  const [preview, setPreview] = useState<Artifact>();
+  const [error, setError] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [signingIn, setSigningIn] = useState(false);
+  const [loginReady, setLoginReady] = useState(false);
+  const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
+  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [selectedSkills, setSelectedSkills] = useState<AgentSkill[]>([]);
+  const [pendingApproval, setPendingApproval] = useState<ExecutionApproval | null>(null);
+  const [todoList, setTodoList] = useState<{ id: string; payload: TodoListPayload } | null>(null);
+  const [interactiveCards, setInteractiveCards] = useState<{ id: string; items: InteractiveUiPayload[] } | null>(null);
+  const [resolvedInputs, setResolvedInputs] = useState<{ id: string; items: ResolvedUserInput[] } | null>(null);
+  const [previewLightbox, setPreviewLightbox] = useState<{ images: LightboxImage[]; index: number } | null>(null);
+  const libraryEnabled = !capabilities || hasModule(capabilities, "library");
+  const ragEnabled = hasModule(capabilities, "rag");
+  const skillsEnabled = hasModule(capabilities, "skills");
+  const memoryEnabled = hasModule(capabilities, "memory");
+
+  useEffect(() => {
+    void fetchCapabilities().then(setCapabilities).catch(() => {});
+  }, []);
+  const navSequence = useRef(0);
+  const pendingRequest = useRef<{ signature: string; id: string } | null>(null);
+  const eventCursor = useRef({ id: "", last: 0 });
+  const controller = useRef<AbortController | null>(null);
+  const uploadController = useRef<AbortController | null>(null);
+  const chatScroll = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<ComposerHandle>(null);
+  const workspaceOpener = useRef<HTMLElement | null>(null);
+  const sheetOpener = useRef<HTMLElement | null>(null);
+  const sheetTitle = useRef<HTMLHeadingElement>(null);
+  const ledgerOpener = useRef<HTMLButtonElement>(null);
+
+  function switchLedger(show: boolean) {
+    setSheet(show ? "ledger" : "points");
+    requestAnimationFrame(() => (show ? sheetTitle.current : ledgerOpener.current)?.focus());
+  }
+
+  function openSheet(kind: "history" | "points", opener: HTMLElement) {
+    sheetOpener.current = opener;
+    setSheet(kind);
+    if (kind === "points") void api<Points>("/points").then(setPoints).catch(() => {});
+  }
+
+  const loadAccount = useCallback(async () => {
+    const user = await api<Account>("/auth/user/me");
+    setAccount(user);
+    setAuthState("authenticated");
+    const [balance, history] = await Promise.all([api<Points>("/points"), api<HistoryEntry[]>("/conversations")]);
+    setPoints(balance); setSessions(history);
+    return history;
+  }, []);
+
+  const displayChat = useCallback((next: Detail) => {
+    controller.current?.abort(); controller.current = null;
+    uploadController.current?.abort(); uploadController.current = null;
+    setUploading(false); setPendingUploads([]);
+    eventCursor.current = { id: "", last: 0 };
+    setLoading(false); setReconnecting(false); setProgress(undefined); setStreaming(undefined);
+    setPendingApproval(next.execution?.pending_approval ?? null);
+    setResolvedInputs(
+      next.execution?.resolved_inputs?.length
+        ? { id: next.execution.id, items: next.execution.resolved_inputs }
+        : null,
+    );
+    setQuote(undefined); setDetail(next); setTarget(undefined); setTargetLabel("");
+    setError(""); composerRef.current?.setDraft(next.id ? "" : unsent.current.text);
+    setAttachments(next.id ? [] : unsent.current.files);
+    setSheet(null); setLibrary(false); setPicker(false); setMobileTab("chat");
+    setShowWorkspace(false); setActiveArtifact(""); setPreview(undefined);
+    saveActiveConversation(next.id, false);
+  }, []);
+
+  const loadDetail = useCallback(async (id: string) => {
+    const sequence = ++navSequence.current;
+    setSwitching(true);
+    try {
+      const next = await api<Detail>(`/conversations/${id}`);
+      if (sequence === navSequence.current) displayChat(next);
+    } finally {
+      if (sequence === navSequence.current) setSwitching(false);
+    }
+  }, [displayChat]);
+
+  const startConversation = useCallback(async (history: HistoryEntry[]) => {
+    const preferred = readSavedConversation();
+    const session = preferred === "" ? undefined : history.find(item => item.id === preferred) ?? history[0];
+    if (session) await loadDetail(session.id);
+    else displayChat(blankChat);
+    if (new URLSearchParams(window.location.search).get("view") === "library") {
+      setLibrary(true);
+    }
+  }, [loadDetail, displayChat]);
+
+  useEffect(() => {
+    void loadAccount().then(startConversation).catch(cause => {
+      if (cause instanceof ApiError && cause.status === 401) {
+        setAccount(null);
+        setAuthState("unauthenticated");
+      } else {
+        setError(getErrorMessage(cause, "加载账户信息失败，请刷新重试"));
+        setAuthState(current => current === "authenticated" ? current : "unauthenticated");
+      }
+    });
+  }, [loadAccount, startConversation]);
+
+  useEffect(() => onUnauthorized(() => {
+    controller.current?.abort();
+    uploadController.current?.abort();
+    setAccount(null);
+    setAuthState("unauthenticated");
+    setDetail(null);
+    setSheet(null);
+    setLibrary(false);
+    setPicker(false);
+  }), []);
+
+  useEffect(() => {
+    const scroll = chatScroll.current;
+    if (scroll) scroll.scrollTop = scroll.scrollHeight;
+  }, [detail?.id, detail?.messages, loading, progress?.steps.length, streaming?.content, streaming?.reasoning]);
+  useEffect(() => () => {
+    controller.current?.abort();
+    uploadController.current?.abort();
+  }, []);
+
+  const applyEvent = useCallback((run: Execution, event: EventFrame) => {
+    const cursor = eventCursor.current;
+    if (cursor.id !== run.id) return;
+    let data: Record<string, unknown>;
+    try { data = JSON.parse(event.data); } catch { return; }
+    if (event.event === "delta" && typeof data.text === "string") {
+      const piece = data.text;
+      setStreaming(current => ({
+        id: run.id,
+        content: (current?.id === run.id ? current.content : "") + piece,
+        reasoning: current?.id === run.id ? current.reasoning : "",
+      }));
+      return;
+    }
+    if (event.event === "reasoning_delta" && typeof data.text === "string") {
+      const piece = data.text;
+      setStreaming(current => ({
+        id: run.id,
+        content: current?.id === run.id ? current.content : "",
+        reasoning: (current?.id === run.id ? current.reasoning : "") + piece,
+      }));
+      return;
+    }
+    const id = event.id;
+    if (id === undefined || !Number.isSafeInteger(id) || id <= cursor.last) return;
+    cursor.last = id;
+    if (event.event === "approval_required" && data.approval && typeof data.approval === "object") {
+      setPendingApproval(data.approval as ExecutionApproval);
+    }
+    if (event.event === "approval_resolved") {
+      setPendingApproval(null);
+      if (data.tool_name === "ask_user_input" && typeof data.approval_id === "string") {
+        const resolvedItem: ResolvedUserInput = {
+          id: data.approval_id,
+          question: typeof data.question === "string" ? data.question : "",
+          selected: Array.isArray(data.selected) ? data.selected.map(String) : [],
+          custom_text: typeof data.custom_text === "string" ? data.custom_text : "",
+          status: data.decision === "reject" ? "rejected" : "approved",
+        };
+        setResolvedInputs(current => {
+          const existing = current?.id === run.id ? current.items : [];
+          if (existing.some(item => item.id === resolvedItem.id)) return current;
+          return { id: run.id, items: [...existing, resolvedItem] };
+        });
+      }
+    }
+    if (event.event === "todo_list" && typeof data.title === "string" && Array.isArray(data.items)) {
+      const items = data.items as TodoItem[];
+      setTodoList({ id: run.id, payload: { title: data.title, items } });
+      const activeItem = items.find(item => item.status === "in_progress");
+      const allDone = items.length > 0 && items.every(item => item.status === "completed");
+      const step: RunStep = {
+        id,
+        kind: "progress",
+        label: activeItem
+          ? `正在执行：${activeItem.text}`
+          : allDone
+            ? `已完成任务清单：${data.title}`
+            : `已更新任务清单：${data.title}`,
+      };
+      setProgress(current => ({ id: run.id, steps: current?.id === run.id ? [...current.steps, step] : [step] }));
+    }
+    if (event.event === "interactive_ui" && typeof data.title === "string" && typeof data.html === "string") {
+      const card: InteractiveUiPayload = { id, title: data.title, html: data.html };
+      setInteractiveCards(current => ({
+        id: run.id,
+        items: current?.id === run.id ? [...current.items, card] : [card],
+      }));
+      const step: RunStep = {
+        id,
+        kind: "progress",
+        label: typeof data.label === "string" ? data.label : `已生成卡片：${data.title}`,
+      };
+      setProgress(current => ({ id: run.id, steps: current?.id === run.id ? [...current.steps, step] : [step] }));
+    }
+    if ((event.event === "progress" || event.event === "status" || event.event === "approval_required" || event.event === "approval_resolved") && typeof data.label === "string") {
+      const mediaKind = data.media_kind === "image" || data.media_kind === "covers" || data.media_kind === "video"
+        ? data.media_kind
+        : undefined;
+      const mediaStage = data.media_stage === "submitting" || data.media_stage === "generating" || data.media_stage === "saving"
+        ? data.media_stage
+        : undefined;
+      const step: RunStep = {
+        id,
+        label: data.label,
+        kind: event.event === "status" ? "status" : "progress",
+        mediaKind,
+        mediaRatio: typeof data.media_ratio === "string" ? data.media_ratio : undefined,
+        mediaStage,
+        prompt: typeof data.prompt === "string" ? data.prompt : undefined,
+        toolName: typeof data.tool_name === "string" ? data.tool_name : undefined,
+      };
+      setProgress(current => ({ id: run.id, steps: current?.id === run.id ? [...current.steps, step] : [step] }));
+    }
+  }, []);
+
+  const followExecution = useCallback(async (run: Execution) => {
+    controller.current?.abort();
+    const active = new AbortController(); controller.current = active;
+    if (eventCursor.current.id !== run.id) {
+      eventCursor.current = { id: run.id, last: 0 };
+      setProgress({ id: run.id, steps: [] });
+      setStreaming({ id: run.id, content: "", reasoning: "" });
+      setTodoList(null);
+      setInteractiveCards(null);
+      setResolvedInputs(null);
+    }
+    setLoading(true); setReconnecting(eventCursor.current.last > 0); setError("");
+    try {
+      let consecutiveFailures = 0;
+      while (!active.signal.aborted) {
+        if (consecutiveFailures > 0) {
+          if (consecutiveFailures > RETRY_DELAYS.length) break;
+          setReconnecting(true);
+          await sleepWithSignal(RETRY_DELAYS[consecutiveFailures - 1], active.signal);
+          if (active.signal.aborted) return;
+        }
+        try {
+          await streamEvents(`/api/executions/${run.id}/events`, eventCursor.current.last, active.signal, () => {
+            consecutiveFailures = 0;
+            if (!active.signal.aborted) setReconnecting(false);
+          }, event => {
+            if (active.signal.aborted) return;
+            applyEvent(run, event);
+          });
+          const snapshot = await api<Detail>(`/conversations/${run.conversation_id}`, { signal: active.signal });
+          if (active.signal.aborted) return;
+          if (isActive(snapshot.execution)) {
+            consecutiveFailures = 0;
+            continue;
+          }
+          setDetail(current => current?.id === snapshot.id ? snapshot : current);
+          setStreaming(undefined);
+          setPendingApproval(snapshot.execution?.pending_approval ?? null);
+          void loadAccount().catch(() => undefined);
+          return;
+        } catch (cause) {
+          if (active.signal.aborted) return;
+          if (cause instanceof ApiError && cause.status < 500) throw cause;
+          consecutiveFailures += 1;
+        }
+      }
+      setError("任务连接中断，可以重新连接查看进度");
+    } catch (cause) {
+      if (active.signal.aborted) return;
+      setError(getErrorMessage(cause));
+      if (cause instanceof ApiError && cause.status === 401) {
+        setAccount(null);
+        setAuthState("unauthenticated");
+      }
+    } finally {
+      if (!active.signal.aborted) { setReconnecting(false); setLoading(false); }
+    }
+  }, [applyEvent, loadAccount]);
+
+  const executionId = detail?.execution?.id;
+  const running = isActive(detail?.execution);
+  useEffect(() => {
+    const run = detail?.execution;
+    if (run?.id && isActive(run)) void followExecution(run);
+  }, [executionId, running, followExecution]);
+
+  async function login(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setAuthError(""); setSigningIn(true);
+    const fields = new FormData(event.currentTarget);
+    try {
+      await api<Account>("/auth/user/login", json("POST", { email: fields.get("email"), password: fields.get("password") }));
+      unsent.current = { text: "", files: [] };
+      await startConversation(await loadAccount());
+    } catch (cause) { setAuthError((cause as Error).message); }
+    finally { setSigningIn(false); }
+  }
+
+  function newConversation() {
+    if (detail?.id === "") { setLibrary(false); setSheet(null); setPicker(false); setMobileTab("chat"); return; }
+    ++navSequence.current;
+    displayChat(blankChat);
+  }
+
+  function openHistory(id: string) {
+    if (detail?.id === "") Object.assign(unsent.current, { text: composerRef.current?.getDraft() ?? "", files: attachments });
+    return loadDetail(id);
+  }
+
+  function conversationId() {
+    if (detail?.id) return Promise.resolve(detail.id);
+    const slot = unsent.current;
+    slot.id ??= api<{ id: string }>("/conversations", { method: "POST" })
+      .then(chat => chat.id).catch(cause => { delete slot.id; throw cause; });
+    return slot.id;
+  }
+
+  async function upload(files: FileList | null) {
+    if (!files || !detail || uploading || switching) return;
+    const sequence = navSequence.current;
+    const selected = Array.from(files).slice(0, 4 - attachments.length);
+    const warnings: string[] = [];
+    if (selected.length < files.length) warnings.push("每条消息最多添加 4 个附件，已选取前面的文件。");
+    const valid = selected.filter(file => {
+      const isVideo = /\.(mp4|webm)$/i.test(file.name) || file.type.startsWith("video/");
+      const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_FILE_BYTES;
+      if (file.size === 0 || file.size > maxBytes) {
+        warnings.push(`${file.name}：附件大小须在 ${Math.round(maxBytes / 1_000_000)} MB 以内`);
+        return false;
+      }
+      return true;
+    });
+    setError(warnings.join(" "));
+    if (!valid.length) return;
+    uploadController.current?.abort();
+    const activeUpload = new AbortController();
+    uploadController.current = activeUpload;
+    const batch = valid.map(file => ({ key: crypto.randomUUID(), file }));
+    setUploading(true);
+    setPendingUploads(batch);
+    try {
+      const cid = await conversationId();
+      if (activeUpload.signal.aborted || sequence !== navSequence.current) return;
+      await Promise.allSettled(batch.map(async ({ key, file }) => {
+        const form = new FormData();
+        form.set("file", file);
+        try {
+          const item = await api<Attachment>(`/conversations/${cid}/attachments`, {
+            method: "POST",
+            body: form,
+            signal: activeUpload.signal,
+            timeoutMs: 120_000,
+          });
+          if (!activeUpload.signal.aborted && sequence === navSequence.current) {
+            setAttachments(current => [...current, item]);
+          }
+        } catch (cause) {
+          if (!activeUpload.signal.aborted && sequence === navSequence.current) {
+            setError(`${file.name}：${getErrorMessage(cause)}`);
+          }
+        } finally {
+          if (!activeUpload.signal.aborted && sequence === navSequence.current) {
+            setPendingUploads(current => current.filter(item => item.key !== key));
+          }
+        }
+      }));
+    } catch (cause) {
+      if (!activeUpload.signal.aborted && sequence === navSequence.current) {
+        setError(getErrorMessage(cause));
+      }
+    } finally {
+      if (sequence === navSequence.current) {
+        setPendingUploads([]);
+        setUploading(false);
+      }
+    }
+  }
+
+  async function attachMaterial(item: LibraryItem) {
+    if (!detail || controlsBusy) throw new Error("请稍后再试");
+    if (attachments.length >= 4) throw new Error("每条消息最多添加 4 个附件");
+    setUploading(true);
+    try {
+      const attachment = await api<Attachment>(`/conversations/${await conversationId()}/materials/${item.id}`, { method: "POST" });
+      setAttachments(current => current.some(existing => existing.id === attachment.id) ? current : [...current, attachment]);
+      setError(""); setLibrary(false); setMobileTab("chat"); focusComposer();
+    } finally { setUploading(false); }
+  }
+
+  function toggleLibrary(open: boolean) {
+    setLibrary(open); setSheet(null);
+    saveActiveConversation(detail?.id ?? "", open);
+    if (!open) requestAnimationFrame(() => {
+      const button = libraryOpener.current;
+      if (button?.getClientRects().length) button.focus();
+      else document.getElementById("mobile-library-opener")?.focus();
+    });
+  }
+
+  async function stopRun(run: Execution) {
+    const sequence = navSequence.current;
+    setStopping(true); setError("");
+    try {
+      const result = await api<Execution>(`/executions/${run.id}/stop`, { method: "POST" });
+      if (sequence !== navSequence.current) return;
+      if (result.status === "cancelled") {
+        controller.current?.abort();
+        setLoading(false); setReconnecting(false); setProgress(undefined);
+        setDetail(current => current?.execution?.id === run.id ? { ...current, execution: result } : current);
+      } else {
+        // Completion may have won the race. Keep the answer rather than marking it stopped.
+        const snapshot = await api<Detail>(`/conversations/${run.conversation_id}`);
+        if (sequence === navSequence.current) setDetail(snapshot);
+      }
+      void loadAccount().catch(() => undefined);
+    } catch (cause) {
+      if (sequence === navSequence.current) setError((cause as Error).message);
+    } finally { setStopping(false); }
+  }
+
+  function stopGeneration() {
+    if (stopping) return;
+    if (sending) { stopAfterSubmit.current = true; setStopping(true); }
+    else if (detail?.execution && isActive(detail.execution)) void stopRun(detail.execution);
+  }
+
+  async function submit(action?: { kind: "retry" | "regenerate"; executionId: string }, submittedText?: string) {
+    const text = submittedText ?? composerRef.current?.getDraft() ?? "";
+    if (!detail || stopping || sending || switching || uploading || running || (!action && (!text.trim() || staleTarget))) return;
+    stopAfterSubmit.current = false; setError(""); setSending(true);
+    const content = {
+      text,
+      quote_execution_id: quote?.execution,
+      attachment_ids: attachments.map(item => item.id),
+      target,
+      ...(selectedSkills.length > 0 ? { skill_ids: selectedSkills.map(item => item.id) } : {}),
+    };
+    const signature = JSON.stringify([detail.id, action ?? content]);
+    const request_id = pendingRequest.current?.signature === signature ? pendingRequest.current.id : crypto.randomUUID();
+    pendingRequest.current = { signature, id: request_id };
+    try {
+      const id = await conversationId();
+      const payload: Turn = { request_id, ...content };
+      const run = action
+        ? await api<Execution>(`/executions/${action.executionId}/${action.kind === "regenerate" ? "regenerate?append=true" : "retry"}`, json("POST", { request_id }))
+        : await api<Execution>(`/conversations/${id}/executions`, json("POST", payload));
+      const snapshot = await api<Detail>(`/conversations/${id}`);
+      if (!detail.id) unsent.current = { text: "", files: [] };
+      saveActiveConversation(id, false);
+      setSessions(current => [{ id, title: snapshot.title, pinned: snapshot.pinned }, ...current.filter(item => item.id !== id)]
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned)));
+      setDetail(snapshot);
+      if (!action) { setQuote(undefined); composerRef.current?.setDraft(""); setAttachments([]); setTarget(undefined); setTargetLabel(""); }
+      pendingRequest.current = null;
+      if (stopAfterSubmit.current && isActive(run)) await stopRun(run);
+      if (!isActive(snapshot.execution) && run.id === snapshot.execution?.id) {
+        void loadAccount().catch(() => undefined);
+      }
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally { stopAfterSubmit.current = false; setStopping(false); setSending(false); }
+  }
+
+  function focusComposer() { composerRef.current?.focus(); }
+  function selectTarget(next: Target, label: string, { text, stayInWorkspace }: { text?: string; stayInWorkspace?: boolean } = {}) {
+    setQuote(undefined); setTarget(next); setTargetLabel(label);
+    if (text) composerRef.current?.setDraft(current => current.trim() ? current : text);
+    if (!stayInWorkspace) { setMobileTab("chat"); focusComposer(); }
+  }
+  function focusWorkspace() { requestAnimationFrame(() => document.getElementById("workspace-title")?.focus({ preventScroll: true })); }
+  function selectArtifact(id: string, fromTab = false) {
+    setActiveArtifact(id); setPreview(undefined);
+    if (!fromTab) focusWorkspace();
+  }
+  function openArtifact(artifact: Artifact, opener: HTMLElement) {
+    workspaceOpener.current = opener;
+    setActiveArtifact(artifact.id);
+    setPreview(detail?.artifacts.find(item => item.id === artifact.id)?.version === artifact.version ? undefined : artifact);
+    setShowWorkspace(true); setMobileTab("work");
+    focusWorkspace();
+  }
+  const selectedArtifact = detail?.artifacts.find(item => item.id === activeArtifact) ?? detail?.artifacts.at(-1);
+  const visibleArtifact = preview ?? selectedArtifact;
+  const empty = Boolean(detail && detail.messages.length === 0 && !isActive(detail.execution));
+  const run = detail?.execution;
+  const steps = progress && progress.id === executionId ? progress.steps : [];
+  const failed = run?.status === "failed" || run?.status === "interrupted";
+  const staleTarget = !!target && detail?.artifacts.find(item => item.id === target.artifact_id)?.version !== target.version;
+  const controlsBusy = switching || uploading || sending || stopping || editing;
+
+  async function deleteConversation() {
+    if (!remove || deleting) return;
+    setDeleting(true); setDeleteError("");
+    try {
+      await api(`/conversations/${remove.id}`, { method: "DELETE" });
+      setSessions(current => current.filter(item => item.id !== remove.id));
+      if (remove.id === detail?.id) newConversation();
+      setRemove(null);
+    } catch (cause) { setDeleteError((cause as Error).message); }
+    finally { setDeleting(false); }
+  }
+
+  async function editConversation(item: HistoryEntry, change: { title: string } | { pinned: boolean }) {
+    setEditing(true); setEditError("");
+    try {
+      const updated = await api<HistoryEntry>(`/conversations/${item.id}`, json("PATCH", change));
+      setDetail(current => current?.id === item.id ? { ...current, ...updated } : current);
+      setSessions(current => current.map(entry => entry.id === item.id ? updated : entry)
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned)));
+      if ("title" in change) setRename(null);
+      else setSessions(await api<HistoryEntry[]>("/conversations"));
+    } catch (cause) { setEditError((cause as Error).message); }
+    finally { setEditing(false); }
+  }
+  function returnToAction(event: Event) {
+    if (actionOpener.current?.isConnected) { event.preventDefault(); actionOpener.current.focus(); }
+  }
+  const conversationButtons = <>{editError && !rename && <Alert className="error">{editError}</Alert>}
+    {sessions.map(item => <HistoryRow key={item.id} item={item} current={item.id === detail?.id} busy={controlsBusy}
+      running={item.id === detail?.id && running} onOpen={() => void openHistory(item.id).catch(cause => setError(cause.message))}
+      onPin={() => void editConversation(item, { pinned: !item.pinned })}
+      onRename={button => { actionOpener.current = button; setNewTitle(item.title); setEditError(""); setRename(item); }}
+      onDelete={button => { actionOpener.current = button; setDeleteError(""); setRemove(item); }} />)}</>;
+  async function logout() {
+    try {
+      await api("/auth/user/logout", { method: "POST" });
+      controller.current?.abort(); uploadController.current?.abort();
+      setAccount(null); setAuthState("unauthenticated"); setDetail(null); setSheet(null); setLibrary(false); setPicker(false);
+    } catch (cause) { setError(getErrorMessage(cause)); }
+  }
+
+  useEffect(() => { setLoginReady(true); }, []);
+
+  if (authState === "loading") return <AuthLoadingScreen />;
+
+  if (!account) return <AuthScreen authError={authError} loginReady={loginReady} signingIn={signingIn} onLogin={login} />;
+
+  return <main className={`app-shell ${!library && showWorkspace ? "has-workspace" : ""} ${library ? "view-library" : ""} mobile-${mobileTab}`}>
+    <aside className="history-rail" aria-label="会话导航">
+      <Brand />
+      <Button variant="outline" className="new-chat" disabled={controlsBusy} onClick={() => void newConversation()}><Plus size={18} /> 新对话</Button>
+      {libraryEnabled && (
+        <Button ref={libraryOpener} className="library-nav" aria-current={library ? "page" : undefined} onClick={() => toggleLibrary(!library)}><FolderOpen size={17} /> 资料库</Button>
+      )}
+      {ragEnabled && (
+        <Button className="library-nav" onClick={() => setKnowledgeOpen(true)}><BookOpen size={17} /> 知识库</Button>
+      )}
+      {skillsEnabled && (
+        <Button className="library-nav" onClick={() => setSkillsOpen(true)}>
+          <Sparkles size={17} /> 技能{selectedSkills.length > 0 ? ` (${selectedSkills.length})` : ""}
+        </Button>
+      )}
+      {memoryEnabled && (
+        <Button className="library-nav" onClick={() => setMemoryOpen(true)}>
+          <Brain size={17} /> 长期记忆
+        </Button>
+      )}
+      <h2 className="history-heading">最近对话</h2>
+      <nav className="history-list" aria-label="最近对话">{conversationButtons}</nav>
+      <div className="rail-footer">
+        <Button variant="custom" className="account-chip" onClick={event => openSheet("points", event.currentTarget)} title={account.email} aria-label="账户与积分">
+          <Avatar className="account-avatar" aria-hidden="true"><AvatarFallback>{account.email[0]?.toUpperCase()}</AvatarFallback></Avatar>
+          <span className="account-email">{account.email}</span><ChevronDown size={15} aria-hidden="true" />
+        </Button>
+        <ThemeToggle />
+      </div>
+    </aside>
+    {libraryEnabled && library && <Library busy={controlsBusy} onBack={() => toggleLibrary(false)} onConversation={openHistory} onAttach={attachMaterial} />}
+    {ragEnabled && <KnowledgeDialog open={knowledgeOpen} onOpenChange={setKnowledgeOpen} />}
+    {skillsEnabled && (
+      <SkillsDialog
+        open={skillsOpen}
+        onOpenChange={setSkillsOpen}
+        selectedIds={selectedSkills.map(s => s.id)}
+        onToggleSelect={skill => setSelectedSkills(cur => cur.some(s => s.id === skill.id) ? cur.filter(s => s.id !== skill.id) : [...cur, skill].slice(0, 5))}
+      />
+    )}
+    {memoryEnabled && <MemoryDialog open={memoryOpen} onOpenChange={setMemoryOpen} />}
+    <section className={`chat-panel${empty && !error && !sending ? " is-empty" : ""}`}>
+      <header className="topbar">
+        <Button className="mobile-history-toggle" tooltip="最近对话" aria-label="最近对话" onClick={event => openSheet("history", event.currentTarget)}><Menu size={19} /></Button>
+        {libraryEnabled && (
+          <Button id="mobile-library-opener" className="mobile-history-toggle" tooltip="资料库" aria-label="资料库" onClick={() => toggleLibrary(true)}><FolderOpen size={18} /></Button>
+        )}
+        <div className="topbar-path">
+          <span className="topbar-root"><LayoutGrid size={16} aria-hidden="true" /> 创作工作台</span>
+          <ChevronRight className="topbar-divider" size={14} aria-hidden="true" />
+          <span className="topbar-title" title={detail?.title}>{detail?.title ?? "新对话"}</span>
+        </div>
+        <Button variant="custom" className="points" onClick={event => openSheet("points", event.currentTarget)}><Coins size={15} aria-hidden="true" /> {points?.balance ?? 0} 积分</Button>
+        {selectedArtifact && <Button variant="outline" className="work-toggle"
+          onClick={event => openArtifact(selectedArtifact, event.currentTarget)}><PanelRightOpen size={16} /> 成果<span className="artifact-count" aria-hidden="true">{detail?.artifacts.length}</span></Button>}
+      </header>
+      <div className="conversation-scroll" ref={chatScroll} hidden={empty && !error && !sending}><div className="conversation-content">
+        <MessageList
+          messages={detail?.messages ?? []}
+          executionId={executionId}
+          run={run}
+          steps={steps}
+          streamingContent={streaming && streaming.id === executionId ? streaming.content : ""}
+          streamingReasoning={streaming && streaming.id === executionId ? streaming.reasoning : ""}
+          todoList={todoList}
+          interactiveCards={interactiveCards}
+          resolvedInputs={resolvedInputs}
+          loading={loading}
+          sending={sending}
+          running={running}
+          reconnecting={reconnecting}
+          failed={failed}
+          error={error}
+          controlsBusy={controlsBusy}
+          onOpenArtifact={openArtifact}
+          onEditMessage={content => {
+            composerRef.current?.setDraft(content); setQuote(undefined); setTarget(undefined); setTargetLabel(""); focusComposer();
+          }}
+          onRegenerate={id => void submit({ kind: "regenerate", executionId: id })}
+          onQuote={(id, previewText) => {
+            setTarget(undefined); setTargetLabel(""); setQuote({ execution: id, preview: previewText }); focusComposer();
+          }}
+          onRetry={id => void submit({ kind: "retry", executionId: id })}
+          onReconnect={activeRun => void followExecution(activeRun)}
+          onSendFollowup={prompt => void submit(undefined, prompt)}
+        />
+        {pendingApproval && (
+          <ApprovalCard
+            approval={pendingApproval}
+            onResolved={() => {
+              setPendingApproval(null);
+            }}
+          />
+        )}
+      </div></div>
+      <footer className="composer-area">
+        {empty && !error && !sending && <div className="welcome">
+          <h1>{SITE_CONFIG.welcomeTitle}</h1><p>{SITE_CONFIG.welcomeSubtitle}</p>
+        </div>}
+        {quote && <div className="target-chip quote-chip"><Quote size={15} aria-hidden="true" /><span>引用回答：{quote.preview}</span>
+          <Button variant="custom" aria-label="取消引用" tooltip="取消引用" onClick={() => { setQuote(undefined); focusComposer(); }}><X size={15} /></Button>
+        </div>}
+        {target && (
+          <div className="target-chip">
+            {target.field === "image" && target.item_id && (
+              <button
+                type="button"
+                aria-label={`预览${targetLabel}大图`}
+                title="点击查看大图"
+                onClick={() => setPreviewLightbox({
+                  images: [{
+                    id: target.item_id!,
+                    src: `/api/assets/${target.item_id}`,
+                    label: targetLabel,
+                    downloadUrl: `/api/assets/${target.item_id}?download=true`,
+                  }],
+                  index: 0,
+                })}
+                className="shrink-0 overflow-hidden rounded-md border border-line bg-surface cursor-zoom-in transition-transform hover:scale-105"
+              >
+                <img
+                  src={`/api/assets/${target.item_id}?thumbnail=true`}
+                  alt={targetLabel}
+                  className="block h-10 w-8 object-cover"
+                />
+              </button>
+            )}
+            <span>{target.field === "angle" ? "参考角度" : "正在修改"}：{targetLabel}{staleTarget && "（成果已更新，请重新选择或取消选中后发送）"}</span>
+            <Button variant="custom" tooltip="取消选中成果" aria-label="取消选中成果" onClick={() => { setTarget(undefined); setTargetLabel(""); }}><X size={15} /></Button>
+          </div>
+        )}
+        {previewLightbox && (
+          <ImageLightbox
+            images={previewLightbox.images}
+            index={previewLightbox.index}
+            onIndexChange={nextIndex => setPreviewLightbox(cur => cur ? { ...cur, index: nextIndex } : null)}
+            onClose={() => setPreviewLightbox(null)}
+          />
+        )}
+        {skillsEnabled && selectedSkills.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 mb-1.5">
+            {selectedSkills.map(skill => (
+              <span key={skill.id} className="inline-flex items-center gap-1 rounded-full border border-line bg-elevated px-2.5 py-0.5 text-xs text-ink">
+                <Sparkles size={12} aria-hidden="true" />
+                {skill.name}
+                <button
+                  type="button"
+                  aria-label={`移除技能 ${skill.name}`}
+                  className="ml-0.5 text-muted hover:text-ink"
+                  onClick={() => setSelectedSkills(cur => cur.filter(s => s.id !== skill.id))}
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="composer-attachment-slot">
+          <ChatAttachments files={attachments} pending={pendingUploads} onRemove={id => setAttachments(current => current.filter(item => item.id !== id))} />
+        </div>
+        <Composer
+          ref={composerRef}
+          ready={Boolean(detail)}
+          empty={empty}
+          target={target}
+          staleTarget={staleTarget}
+          controlsBusy={controlsBusy}
+          uploading={uploading}
+          sending={sending}
+          running={running}
+          stopping={stopping}
+          switching={switching}
+          attachmentsCount={attachments.length}
+          price={points?.price ?? 0}
+          pickerOpener={pickerOpener}
+          onUpload={files => void upload(files)}
+          onOpenPicker={() => setPicker(true)}
+          onStop={stopGeneration}
+          onSubmit={text => void submit(undefined, text)}
+        />
+        {empty && !error && !sending && <section className="starter-section" aria-labelledby="starter-title">
+          <h2 id="starter-title">创作快捷入口</h2>
+          <div className="starter-actions">{examples.map(({ kind, label, description, Icon, art, text }) => <Button variant="custom" className="starter-card" type="button" key={kind} aria-label={label} onClick={() => { composerRef.current?.setDraft(text); focusComposer(); }}>
+            <span className="starter-art">
+              <Image src={art} alt="" fill sizes="(max-width: 500px) 70px, (max-width: 833px) 31vw, 252px" placeholder="blur" />
+            </span>
+            <span className="starter-copy"><strong><Icon size={15} aria-hidden="true" /> {label}</strong><small>{description}</small></span>
+            <ArrowRight className="starter-arrow" size={16} aria-hidden="true" />
+          </Button>)}</div>
+        </section>}
+      </footer>
+    </section>
+    {!library && showWorkspace && visibleArtifact && detail && <Workspace artifacts={detail.artifacts} current={visibleArtifact} historical={preview !== undefined} target={target} onArtifact={selectArtifact} onTarget={selectTarget} onClose={() => { setShowWorkspace(false); setMobileTab("chat"); requestAnimationFrame(() => workspaceOpener.current?.focus()); }} onUpdated={updated => {
+      setDetail(current => current?.id === detail.id ? { ...current, artifacts: current.artifacts.map(item => item.id === updated.id ? updated : item) } : current);
+    }} />}
+    {picker && <MaterialPicker onAttach={attachMaterial} onClose={added => { setPicker(false); if (!added) requestAnimationFrame(() => restoreFocusWithoutTooltip(pickerOpener.current)); }} />}
+    <AccountDialogs
+      account={account}
+      points={points}
+      sheet={sheet}
+      controlsBusy={controlsBusy}
+      conversationButtons={conversationButtons}
+      sheetOpener={sheetOpener}
+      sheetTitle={sheetTitle}
+      ledgerOpener={ledgerOpener}
+      onCloseSheet={() => setSheet(null)}
+      onSwitchLedger={switchLedger}
+      onOpenAbout={() => setSheet("about")}
+      onNewConversation={() => void newConversation()}
+      onLogout={() => void logout()}
+      rename={rename}
+      newTitle={newTitle}
+      editError={editError}
+      editing={editing}
+      onNewTitleChange={setNewTitle}
+      onCloseRename={() => { setRename(null); setEditError(""); }}
+      onSubmitRename={() => { if (rename && newTitle.trim() && !editing) void editConversation(rename, { title: newTitle.trim() }); }}
+      remove={remove}
+      deleting={deleting}
+      deleteError={deleteError}
+      onCloseRemove={() => setRemove(null)}
+      onConfirmDelete={() => void deleteConversation()}
+      onReturnToAction={returnToAction}
+    />
+  </main>;
+}

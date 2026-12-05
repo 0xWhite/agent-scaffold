@@ -1,0 +1,31 @@
+import { expect, test } from "@playwright/test";
+
+test("管理员配置模型、查看测速面板，并保存、应用和还原 Agent Prompt", async ({ page }, testInfo) => {
+  await page.goto(testInfo.config.metadata.adminOrigin);
+  await page.getByLabel("邮箱").fill("admin@example.test");
+  await page.getByLabel("密码", { exact: true }).fill("fixture-password");
+  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  await page.getByRole("menuitem", { name: "AI 能力" }).click();
+  await page.getByRole("menuitem", { name: "模型配置" }).click();
+  const card = page.locator(".ant-card").filter({ has: page.getByLabel("调研整理模型 ID") });
+  await card.getByRole("textbox").fill("research-fixture");
+  await card.getByRole("button", {name: /^保\s*存$/}).click();
+  await expect(card.locator("strong")).toHaveText("research-fixture");
+  await card.getByRole("button", {name: "恢复默认"}).click();
+  await expect(card.locator("strong")).not.toHaveText("research-fixture");
+  await page.getByRole("menuitem", { name: "模型测速" }).click();
+  await expect(page.getByLabel("测速模型 ID")).toHaveValue("gpt-6.2-sol");
+  await expect(page.getByText("暂无测速记录")).toBeVisible();
+  await page.getByRole("menuitem", { name: "Agent Prompt" }).click();
+  const editor = page.getByLabel("系统提示词");
+  await expect(editor).toContainText("Zomeli");
+  const before = await editor.inputValue();
+  await editor.fill("新指令，返回 JSON。");
+  await page.getByRole("button", {name:"保存草稿"}).click();
+  await expect(page.getByText("草稿待应用", {exact:true})).toBeVisible();
+  await page.getByRole("button", {name:"应用草稿"}).click();
+  await expect(page.getByText("已生效", {exact:true})).toBeVisible();
+  await page.getByRole("button", {name:"恢复内置"}).click();
+  await page.getByRole("button", {name:/^(OK|确\s*定)$/}).click();
+  await expect(editor).toHaveValue(before);
+});

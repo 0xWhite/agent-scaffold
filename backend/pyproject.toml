@@ -1,0 +1,31 @@
+[project]
+name = "agent-scaffold-backend"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.34,<1",
+    "sqlalchemy>=2.0,<3",
+    "psycopg[binary]>=3.2,<4",
+    "pymysql>=1.1,<2",
+    "boto3>=1.35,<2",
+    "cryptography>=44",
+    "httpx>=0.28,<1",
+    "python-multipart>=0.0.20",
+    "pypdf>=6,<7",
+    "pillow>=11,<13",
+    "alembic>=1.15,<2",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["B008", "E501"]

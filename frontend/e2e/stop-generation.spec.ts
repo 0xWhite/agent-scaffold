@@ -1,0 +1,34 @@
+import { expect, test } from "@playwright/test";
+
+test("composer stops a running generation after reload, can regenerate from the stopped input without sending the draft", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("邮箱").fill("chat-stop@example.test");
+  await page.getByLabel("密码", { exact: true }).fill("fixture-password");
+  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  const input = page.getByRole("textbox", { name: "给 Zomeli 发送消息" });
+  const send = page.getByRole("button", { name: "发送", exact: true });
+  const stop = page.getByRole("button", { name: "停止生成", exact: true });
+  await input.fill("慢速调研用于断线验收");
+  await send.click();
+  await expect(page.getByRole("status")).toHaveText("正在整理参考与内容角度");
+  await page.reload();
+  await expect(stop).toBeEnabled();
+  await expect(send).toHaveCount(0);
+  await input.fill("你是谁");
+  await stop.click();
+  await expect(page.getByRole("status")).toHaveText("已停止生成");
+  await expect(page.locator(".chat-message.assistant")).toHaveCount(0);
+  await expect(input).toHaveValue("你是谁");
+  await page.reload();
+  const regenerate = page.getByRole("group", { name: "已停止的生成操作" }).getByRole("button", { name: "重新生成" });
+  await expect(regenerate).toBeEnabled();
+  await input.fill("你是谁");
+  await regenerate.click();
+  await expect(stop).toBeEnabled();
+  await expect(page.locator(".chat-message.assistant")).toHaveCount(1, { timeout: 35_000 });
+  await expect(page.locator(".chat-message.user")).toHaveCount(1);
+  await expect(page.locator(".chat-message.user")).toContainText("慢速调研用于断线验收");
+  await expect(input).toHaveValue("你是谁");
+  await send.click();
+  await expect(page.locator(".chat-message.assistant")).toHaveCount(2);
+});

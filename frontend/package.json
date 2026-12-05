@@ -1,0 +1,19 @@
+{
+  "name": "zomeli-frontend",
+  "private": true,
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev:web": "pnpm --filter @zomeli/web dev",
+    "dev:admin": "pnpm --filter @zomeli/admin dev",
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm -r build",
+    "test:unit": "node --test packages/api/index.test.mjs apps/web/lib/markdown.test.mjs",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}
