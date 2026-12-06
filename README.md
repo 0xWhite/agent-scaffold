@@ -6,35 +6,108 @@
 
 ---
 
-## 一、快速开始（5 分钟跑通）
+## 一、初始化与快速开始（5 分钟跑通）
+
+### 1. 一键初始化脚本（推荐）
+
+克隆模板仓库后，先运行初始化脚本生成品牌配置与本地环境变量文件：
 
 ```sh
-# 1. 一键初始化品牌配置与本地 .env
-python3 scripts/init_project.py --name "My Agent" --modules "rag,mcp,hitl,skills,memory,tool_discovery,interactive"
+python3 scripts/init_project.py \
+  --name "My Agent" \
+  --description "你的产品简介" \
+  --api-port 9110 \
+  --default-locale zh \
+  --modules "rag,mcp,hitl,skills,memory,tool_discovery,interactive"
+```
 
-# 2. 启动本地 PostgreSQL 17 + MinIO（可选；不启则自动回退本地 SQLite + DB BLOB）
+**脚本参数说明**：
+
+| 参数 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `--name` | `Agent Studio` | 品牌名称，自动写入 `frontend/packages/api/site.config.ts`、`frontend/packages/i18n/config.ts` 与 `backend/.env` 的 `APP_NAME` |
+| `--description` | `通用全栈 AI Agent 工作台` | 应用简介，写入 `site.config.ts` |
+| `--api-port` | `9110` | 本地后端端口，自动写入前后端代理配置 `ZOMELI_API_ORIGIN` |
+| `--default-locale` | `zh` | 用户端根路径 `/` 的默认语言策略：`zh`（国内默认中文）、`en`（海外默认英文）、`auto`（跟随浏览器 `Accept-Language`） |
+| `--modules` | 空（全部启用） | 逗号分隔的模块白名单，写入 `backend/.env` 的 `ZOMELI_ENABLED_MODULES` |
+
+**脚本会自动完成以下初始化动作**（已存在的 `.env` 文件会自动跳过，不会覆盖）：
+- 更新前端品牌名与管理端标题（`site.config.ts`、`packages/i18n/config.ts`）
+- 生成 `backend/.env` 并自动生成随机强密钥 `ZOMELI_MASTER_KEY`
+- 生成 `frontend/apps/web/.env.local` 与 `frontend/apps/admin/.env.local`
+
+> 如需手动配置，也可直接复制 `backend/.env.example` → `backend/.env`，以及 `frontend/.env.example` → `frontend/apps/web/.env.local`、`frontend/apps/admin/.env.local`。
+
+### 2. 初始化数据库、创建账号并启动服务
+
+```sh
+# 1. 启动本地 PostgreSQL 17 + MinIO（可选；不启则将 ZOMELI_DATABASE_URL / ZOMELI_S3_* 留空，自动回退本地 SQLite + DB BLOB）
 cd backend && docker compose up -d
 
-# 3. 安装后端依赖、执行基线迁移、创建管理员与测试用户
+# 2. 安装后端依赖、执行基线迁移、创建管理员与测试用户（会交互提示设置密码）
 uv sync
 uv run --env-file .env alembic upgrade head
 uv run --env-file .env python -m zomeli.cli admin@example.com --role admin
 uv run --env-file .env python -m zomeli.cli user@example.com --role user --points 100
 
-# 4. 启动后端（9110）
+# 3. 启动后端（9110）
 uv run --env-file .env uvicorn zomeli.main:app --reload --host 127.0.0.1 --port 9110
 
-# 5. 启动用户端（3100）与管理端（3101）
+# 4. 启动用户端（3100）与管理端（3101）
 cd ../frontend && pnpm install
 pnpm dev:web
 pnpm dev:admin
 ```
 
-打开管理端 `http://localhost:3101` → 「**AI 能力 → 供应商与模型**」配置你的模型地址与 API Key，即可在 `http://localhost:3100` 开始对话。
+> **最小跑通提示**：本地开发**无需**在 `.env` 中填写任何大模型 API Key。服务启动后打开管理端 `http://localhost:3101` → 「**AI 能力 → 供应商与模型**」在界面中配置模型供应商与 Key，即可在 `http://localhost:3100` 开始对话。
 
 ---
 
-## 二、9 个可插拔 Agent 模块（按需开关）
+## 二、环境变量完整说明
+
+项目共涉及 3 份环境变量文件（前端不存放任何模型或供应商密钥）：
+
+### 1. 后端：`backend/.env`（参考 `backend/.env.example`）
+
+| 分类 | 变量名 | 必填性 | 说明 |
+| :--- | :--- | :--- | :--- |
+| **品牌** | `APP_NAME` | 建议设置 | 应用展示名（用于系统提示词与 FastAPI 标题），默认 `Agent Studio` |
+| **安全** | `ZOMELI_MASTER_KEY` | **生产必填** | 加密数据库中供应商 API Key 与 MCP 凭据的主密钥（`init_project.py` 会自动生成） |
+| **安全** | `ZOMELI_ALLOWED_ORIGINS` | **生产必填** | 允许跨域写请求的前端 Origin（逗号分隔）；本地默认包含 `3100/3101` |
+| **安全** | `ZOMELI_COOKIE_SECURE` | 生产设为 `true` | 本地 HTTP 用 `false`，生产 HTTPS 必须设为 `true` |
+| **数据库** | `ZOMELI_DATABASE_URL` | 本地可选 / 生产必填 | PostgreSQL 连接串；**留空自动回退本地 SQLite**（`.data/zomeli.sqlite3`） |
+| **对象存储** | `ZOMELI_S3_ENDPOINT` / `BUCKET` / `ACCESS_KEY` / `SECRET_KEY` / `REGION` | 可选 | 本地 MinIO 或云端 S3/OSS/TOS；**留空自动回退数据库 BLOB 存储** |
+| **模块开关** | `ZOMELI_ENABLED_MODULES` / `ZOMELI_DISABLED_MODULES` | 可选 | 9 大可插拔模块白名单或黑名单（二选一），留空默认全部启用 |
+| **计费** | `ZOMELI_TURN_POINTS` | 可选 | 单次 Agent 执行默认消耗积分（默认 `1`，管理后台支持精细费率卡） |
+| **模型兜底** | `ZOMELI_MODEL_BASE_URL` / `API_KEY` / `NAME` | 可选 | 文本模型环境变量兜底；**推荐在管理后台配置** |
+| **向量检索** | `ZOMELI_EMBEDDING_MODEL` / `BASE_URL` / `API_KEY` | 可选 | 启用 `rag` 时配置 Embedding 模型（不配则自动走中英文关键词混合检索，也可在后台配置） |
+| **多模态** | `ZOMELI_IMAGE_*` / `ZOMELI_VIDEO_*` | 可选 | 生图与生视频服务配置（也可直接在管理后台配置） |
+| **安全与调优** | `ZOMELI_ALLOW_LOCAL_PROVIDERS` / `ZOMELI_WORKER_CONCURRENCY` / `ZOMELI_*_RATE_LIMIT` | 可选 | 生产建议将 `ZOMELI_ALLOW_LOCAL_PROVIDERS=false` 禁止后台探测本机内网地址 |
+
+### 2. 用户端：`frontend/apps/web/.env.local`（参考 `frontend/.env.example`）
+
+| 变量名 | 必填性 | 说明 |
+| :--- | :--- | :--- |
+| `ZOMELI_API_ORIGIN` | **必填** | Next.js 反向代理到后端的地址，本地默认 `http://127.0.0.1:9110` |
+| `NEXT_PUBLIC_DEFAULT_LOCALE` | 可选 | 根路径默认语言策略：`zh`（默认）/ `en` / `auto`（跟随浏览器语言） |
+
+### 3. 管理端：`frontend/apps/admin/.env.local`
+
+| 变量名 | 必填性 | 说明 |
+| :--- | :--- | :--- |
+| `ZOMELI_API_ORIGIN` | **必填** | Next.js 反向代理到后端的地址，本地默认 `http://127.0.0.1:9110` |
+
+### 4. 生产上线必查清单
+
+- `ZOMELI_MASTER_KEY` 已替换为独立强随机密钥且妥善备份（更换会导致已加密的供应商 Key 无法解密）
+- `ZOMELI_DATABASE_URL` 指向正式 PostgreSQL（不要使用 SQLite）
+- `ZOMELI_ALLOWED_ORIGINS` 替换为正式域名，`ZOMELI_COOKIE_SECURE=true`
+- `ZOMELI_ALLOW_LOCAL_PROVIDERS=false`
+- Nginx / 反向代理已对 `/api/` 关闭缓冲（参见 `deploy/nginx.conf` 中的 `proxy_buffering off`）
+
+---
+
+## 三、9 个可插拔 Agent 模块（按需开关）
 
 在 `backend/.env` 中通过 `ZOMELI_ENABLED_MODULES`（白名单）或 `ZOMELI_DISABLED_MODULES`（黑名单）按项目自由组合；关闭后对应路由不挂载、工具不注入、前端入口自动隐藏：
 
@@ -52,7 +125,7 @@ pnpm dev:admin
 
 ---
 
-## 三、官网落地页、独立登录与全栈中英国际化
+## 四、官网落地页、独立登录与全栈中英国际化
 
 - **未登录官网落地页 & 独立登录路由**：
   - 未登录访问 `/`（自动跳转 `/zh` 或 `/en`）展示完整的产品落地页（Hero 快捷试玩输入框、多形态真实产出 Showcase、能力矩阵、工作流说明与 CTA），支持点击示例 prompt 自动携带至登录后直接进入工作台开聊。
@@ -64,7 +137,7 @@ pnpm dev:admin
 
 ---
 
-## 四、一处换皮 & 扩展新业务
+## 五、一处换皮 & 扩展新业务
 
 1. **品牌换皮**：运行 `python3 scripts/init_project.py --name "My Agent" --default-locale auto`，或直接修改 `frontend/packages/i18n/config.ts`（`BRAND_NAME`）、`frontend/packages/api/site.config.ts` 与 `backend/.env` 中的 `APP_NAME`。
 2. **自定义落地页与多语言文案**：直接编辑 `frontend/packages/i18n/locales/landing.ts` 与 `frontend/packages/i18n/locales/web.ts`。
@@ -77,7 +150,7 @@ pnpm dev:admin
 
 ---
 
-## 五、测试与构建验收
+## 六、测试与构建验收
 
 ```sh
 # 后端代码检查与全量测试
