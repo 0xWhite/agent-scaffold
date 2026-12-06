@@ -1,8 +1,9 @@
 "use client";
 
-import { SITE_CONFIG, type Target } from "@zomeli/api";
+import type { Target } from "@zomeli/api";
 import { ArrowUp, FolderOpen, Paperclip, Square } from "lucide-react";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useI18n } from "./locale";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 
@@ -54,6 +55,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   },
   ref,
 ) {
+  const { t } = useI18n();
   const [draft, setDraft] = useState("");
   const draftRef = useRef("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -90,11 +92,19 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     <form className="composer" onSubmit={event => { event.preventDefault(); triggerSubmit(); }}>
       <Textarea
         ref={textareaRef}
-        aria-label={`给 ${SITE_CONFIG.appName} 发送消息`}
+        aria-label={t("composer.inputAria")}
         rows={1}
         maxLength={12000}
         readOnly={!ready}
-        placeholder={target?.field === "angle" ? "说说你想怎么写…" : target ? "输入修改要求…" : empty ? SITE_CONFIG.composerPlaceholder : "继续对话，或告诉我怎么改…"}
+        placeholder={
+          target?.field === "angle"
+            ? t("composer.placeholderAngle")
+            : target
+              ? t("composer.placeholderEdit")
+              : empty
+                ? t("composer.placeholderEmpty")
+                : t("composer.placeholderContinue")
+        }
         value={draft}
         onChange={event => setDraft(event.target.value)}
         onKeyDown={event => {
@@ -106,12 +116,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       />
       <div className="composer-controls">
         <Button asChild variant="custom">
-          <label className="attach-button" title="添加资料">
+          <label className="attach-button" title={t("composer.attach")}>
             <Paperclip size={16} aria-hidden="true" />
-            <span>{uploading ? "上传中…" : "添加资料"}</span>
+            <span>{uploading ? t("composer.uploading") : t("composer.attach")}</span>
             <input
               className="sr-only"
-              aria-label="添加资料"
+              aria-label={t("composer.attach")}
               disabled={controlsBusy || !ready || attachmentsCount >= 4}
               type="file"
               multiple
@@ -127,23 +137,23 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           type="button"
           ref={pickerOpener}
           className="composer-materials"
-          tooltip="从素材库选择"
-          aria-label="从素材库选择"
+          tooltip={t("composer.pickMaterial")}
+          aria-label={t("composer.pickMaterial")}
           disabled={controlsBusy || !ready || attachmentsCount >= 4}
           onClick={onOpenPicker}
         >
           <FolderOpen size={16} aria-hidden="true" />
-          <span>素材库</span>
+          <span>{t("composer.materials")}</span>
         </Button>
-        <span className="composer-note">创作预计 {price} 积分</span>
+        <span className="composer-note">{t("composer.estimatedCost", { price })}</span>
         {sending || running || stopping ? (
           <Button
             key="stop"
             type="button"
             variant="primary"
             className="send-button"
-            tooltip="停止生成"
-            aria-label="停止生成"
+            tooltip={t("composer.stopGeneration")}
+            aria-label={t("composer.stopGeneration")}
             disabled={switching || stopping}
             onClick={onStop}
           >
@@ -155,8 +165,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             type="submit"
             variant="primary"
             className="send-button"
-            tooltip="发送"
-            aria-label="发送"
+            tooltip={t("common.send")}
+            aria-label={t("common.send")}
             disabled={controlsBusy || !ready || staleTarget || !draft.trim()}
           >
             <ArrowUp size={18} aria-hidden="true" />

@@ -1,5 +1,3 @@
-export { SITE_CONFIG } from "./site.config";
-
 export type Account = { id: string; email: string; role: "user" | "admin"; balance: number };
 export type LedgerEntry = { amount: number; reason: string; note?: string; execution_id: string | null; created_at: string };
 export type Points = { balance: number; price: number; entries: LedgerEntry[] };
@@ -12,6 +10,23 @@ export type PackageGrant = {
 export type UserPackages = { plans: PackagePlan[]; current: PackageGrant | null; permanent_points: number };
 export type UserQuota = { permanent_points: number; grants: PackageGrant[] };
 
+export type ApiLocale = "zh" | "en";
+
+let activeApiLocale: ApiLocale = "zh";
+
+export function setApiLocale(locale: ApiLocale) {
+  activeApiLocale = locale;
+}
+
+export function getApiLocale(): ApiLocale {
+  if (typeof document !== "undefined") {
+    const lang = (document.documentElement.lang || "").toLowerCase();
+    if (lang.startsWith("en")) return "en";
+    if (lang.startsWith("zh")) return "zh";
+  }
+  return activeApiLocale;
+}
+
 export const ARTIFACT_LABELS: Record<Artifact["kind"], string> = {
   draft: "稿件",
   research: "调研",
@@ -20,7 +35,29 @@ export const ARTIFACT_LABELS: Record<Artifact["kind"], string> = {
   video: "视频",
 };
 
-export function ledgerReason(reason: string) {
+const ARTIFACT_LABELS_EN: Record<Artifact["kind"], string> = {
+  draft: "Draft",
+  research: "Research",
+  cover: "Covers",
+  image: "Image",
+  video: "Video",
+};
+
+export function artifactLabel(kind: Artifact["kind"], locale?: ApiLocale): string {
+  const loc = locale ?? getApiLocale();
+  return loc === "en" ? ARTIFACT_LABELS_EN[kind] : ARTIFACT_LABELS[kind];
+}
+
+export function ledgerReasonFor(reason: string, locale: ApiLocale) {
+  if (locale === "en") {
+    switch (reason) {
+      case "initial_grant": return "Initial Credits";
+      case "package_grant": return "Package Activated";
+      case "admin_adjustment": return "Admin Adjustment";
+      case "agent_execution": return "Agent Run";
+      default: return reason;
+    }
+  }
   switch (reason) {
     case "initial_grant": return "初始积分";
     case "package_grant": return "套餐开通";
@@ -28,6 +65,10 @@ export function ledgerReason(reason: string) {
     case "agent_execution": return "Agent 执行";
     default: return reason;
   }
+}
+
+export function ledgerReason(reason: string) {
+  return ledgerReasonFor(reason, getApiLocale());
 }
 
 export type ProductInfo = { text_model: string | null };
@@ -248,9 +289,10 @@ export function onUnauthorized(listener: () => void): () => void {
   return () => { unauthorizedListeners.delete(listener); };
 }
 
-export function getErrorMessage(cause: unknown, fallback = "操作失败，请重试"): string {
+export function getErrorMessage(cause: unknown, fallback?: string): string {
   if (cause instanceof Error && cause.message) return cause.message;
-  return fallback;
+  if (fallback) return fallback;
+  return getApiLocale() === "en" ? "Operation failed. Please try again." : "操作失败，请重试";
 }
 
 const zhDateTime = new Intl.DateTimeFormat("zh-CN", {
@@ -259,30 +301,52 @@ const zhDateTime = new Intl.DateTimeFormat("zh-CN", {
   hour12: false,
 });
 
-export function formatDateTime(value: string): string {
+const enDateTime = new Intl.DateTimeFormat("en-US", {
+  year: "numeric", month: "short", day: "2-digit",
+  hour: "2-digit", minute: "2-digit",
+  hour12: false,
+});
+
+export function formatDateTimeFor(value: string, locale: ApiLocale): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : zhDateTime.format(date);
+  if (Number.isNaN(date.getTime())) return value;
+  return locale === "en" ? enDateTime.format(date) : zhDateTime.format(date);
+}
+
+export function formatDateTime(value: string): string {
+  return formatDateTimeFor(value, getApiLocale());
 }
 
 export async function api<T>(path: string, options: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
-  const { timeoutMs = 30_000, signal: externalSignal, ...init } = options;
+  const { timeoutMs = 30_000, signal: externalSignal, headers: rawHeaders, ...init } = options;
   let signal = externalSignal;
   if (timeoutMs > 0 && typeof AbortSignal !== "undefined" && "timeout" in AbortSignal) {
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     signal = externalSignal && "any" in AbortSignal ? AbortSignal.any([externalSignal, timeoutSignal]) : externalSignal ?? timeoutSignal;
   }
-  const response = await fetch(`/api${path}`, { ...init, signal, cache: "no-store" });
+  const locale = getApiLocale();
+  const headers = new Headers(rawHeaders);
+  if (!headers.has("Accept-Language")) {
+    headers.set("Accept-Language", locale === "en" ? "en" : "zh-CN");
+  }
+  const response = await fetch(`/api${path}`, { ...init, headers, signal, cache: "no-store" });
   if (!response.ok) {
     const isJson = response.headers.get("content-type")?.includes("application/json");
     const body = isJson ? await response.json().catch(() => null) : null;
     if (response.status === 401 && !/^\/auth\/(user|admin)\/(login|me)$/.test(path)) {
       for (const listener of unauthorizedListeners) listener();
     }
-    throw new ApiError(typeof body?.detail === "string" ? body.detail : `请求失败（${response.status}）`, response.status);
+    const fallbackErr = locale === "en" ? `Request failed (${response.status})` : `请求失败（${response.status}）`;
+    throw new ApiError(typeof body?.detail === "string" ? body.detail : fallbackErr, response.status);
   }
   if (response.status === 204) return undefined as T;
   const isJson = response.headers.get("content-type")?.includes("application/json");
-  if (!isJson) throw new ApiError("服务端返回了非 JSON 响应，请稍后重试", response.status);
+  if (!isJson) {
+    throw new ApiError(
+      locale === "en" ? "Server returned a non-JSON response. Please try again." : "服务端返回了非 JSON 响应，请稍后重试",
+      response.status,
+    );
+  }
   return (await response.json()) as T;
 }
 
@@ -581,3 +645,4 @@ export type InteractiveUiPayload = {
   title: string;
   html: string;
 };
+export * from "./site.config";

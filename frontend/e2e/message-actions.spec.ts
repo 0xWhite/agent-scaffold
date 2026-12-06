@@ -1,10 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { submitCreatorLoginModal } from "./helpers";
 
 test("editing fills the composer, quotes survive sending, regenerating an older reply preserves later turns", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("邮箱").fill("message-actions@example.test");
-  await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  await submitCreatorLoginModal(page, "message-actions@example.test", "fixture-password");
   const composer = page.getByRole("textbox", { name: "给 Zomeli 发送消息" });
   const messages = page.locator(".chat-message");
   await composer.fill("你是谁");

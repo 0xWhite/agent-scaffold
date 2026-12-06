@@ -1,15 +1,17 @@
 "use client";
 
+import { useI18n } from "@/components/locale";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/feedback";
 
 export default function AppError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  const { t } = useI18n();
   return (
     <main className="auth-screen">
       <section className="auth-form">
-        <h1>页面出现异常</h1>
-        <Alert className="error">{error.message || "发生未知错误，请重试。"}</Alert>
-        <Button type="button" variant="primary" onClick={reset}>重新加载</Button>
+        <h1>{t("error.pageTitle")}</h1>
+        <Alert className="error">{error.message || t("common.unknownError")}</Alert>
+        <Button type="button" variant="primary" onClick={reset}>{t("common.reload")}</Button>
       </section>
     </main>
   );

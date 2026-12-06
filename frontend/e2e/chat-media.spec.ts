@@ -1,12 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
+import { submitCreatorLoginModal } from "./helpers";
 
 test("chat shows generated images and plays generated video from the asset library after reload", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await page.getByLabel("邮箱").fill("chat-media@example.test");
-  await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  await submitCreatorLoginModal(page, "chat-media@example.test", "fixture-password");
   const composer = page.getByRole("textbox", { name: "给 Zomeli 发送消息" });
   const send = page.getByRole("button", { name: "发送", exact: true });
   await composer.fill("生成一张蓝色水杯产品图");
@@ -37,9 +36,7 @@ test("chat shows generated images and plays generated video from the asset libra
 test("mixed chat attachments preview while uploading and survive sending and reloading", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/");
-  await page.getByLabel("邮箱").fill("chat-media@example.test");
-  await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  await submitCreatorLoginModal(page, "chat-media@example.test", "fixture-password");
   const input = page.getByLabel("添加资料");
   await expect(input).toBeEnabled();
   const png = execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=red:s=64x64", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"]);

@@ -1,5 +1,8 @@
-import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "./ui/collapsible";
+"use client";
+
 import { Check } from "lucide-react";
+import { useI18n } from "./locale";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
 
 export type RunStep = {
   id: number;
@@ -15,22 +18,23 @@ export type RunStep = {
 export function RunProgress({ steps, sending, reconnecting, running, streaming, thinking }: {
   steps: RunStep[]; sending: boolean; reconnecting: boolean; running: boolean; streaming?: boolean; thinking?: boolean;
 }) {
+  const { t } = useI18n();
   const label = sending
-    ? "正在发送"
+    ? t("progress.sending")
     : reconnecting
-      ? "正在重新连接"
+      ? t("progress.reconnecting")
       : streaming
-        ? "正在生成回复…"
+        ? t("progress.streaming")
         : thinking
-          ? "正在深度思考…"
-          : steps.at(-1)?.label ?? "正在思考…";
+          ? t("progress.thinking")
+          : steps.at(-1)?.label ?? t("progress.default");
   const status = <span className="run-status" role="status">
-    {running && <span className="spinner" aria-hidden="true" />}{running ? label : "任务步骤"}
+    {running && <span className="spinner" aria-hidden="true" />}{running ? label : t("progress.steps")}
   </span>;
   if (!steps.some(step => step.kind === "progress") || sending) return running ? status : null;
   return <Collapsible className="run-progress">
     <CollapsibleTrigger>{status}</CollapsibleTrigger><CollapsibleContent>
-    <ol aria-label="任务步骤">{steps.map((step, index) => <li key={step.id}>
+    <ol aria-label={t("progress.steps")}>{steps.map((step, index) => <li key={step.id}>
       {index < steps.length - 1 ? <Check size={13} aria-hidden="true" /> : <span className="step-dot" aria-hidden="true" />}
       {step.label}
     </li>)}</ol>

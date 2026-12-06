@@ -1,8 +1,9 @@
 "use client";
 
-import { api, formatDateTime, getErrorMessage, json, type RagDocument, type RagDocumentDetail, type RagSearchResult } from "@zomeli/api";
+import { api, formatDateTimeFor, getErrorMessage, json, type RagDocument, type RagDocumentDetail, type RagSearchResult } from "@zomeli/api";
 import { ArrowLeft, BookOpen, FileText, FileUp, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useI18n } from "./locale";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Alert } from "./ui/feedback";
@@ -16,6 +17,7 @@ function formatSize(bytes: number): string {
 }
 
 export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (next: boolean) => void }) {
+  const { locale, t } = useI18n();
   const [docs, setDocs] = useState<RagDocument[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -41,11 +43,11 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
       const list = await api<RagDocument[]>("/rag/documents");
       setDocs(list);
     } catch (cause) {
-      setError(getErrorMessage(cause, "加载知识库失败"));
+      setError(getErrorMessage(cause, t("knowledge.loadFailed")));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (open) {
@@ -65,7 +67,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
       setEditTitle(detail.title);
       setEditContent(detail.content);
     } catch (cause) {
-      setError(getErrorMessage(cause, "读取文档内容失败"));
+      setError(getErrorMessage(cause, t("knowledge.readFailed")));
     } finally {
       setDetailLoading(false);
     }
@@ -87,7 +89,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
       setEditContent(refreshed.content);
       setEditing(false);
     } catch (cause) {
-      setError(getErrorMessage(cause, "保存失败"));
+      setError(getErrorMessage(cause, t("knowledge.saveFailed")));
     } finally {
       setSavingEdit(false);
     }
@@ -103,7 +105,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
       const created = await api<RagDocument>("/rag/documents", { method: "POST", body: form, timeoutMs: 60_000 });
       setDocs(prev => [created, ...prev]);
     } catch (cause) {
-      setError(getErrorMessage(cause, "上传失败"));
+      setError(getErrorMessage(cause, t("knowledge.uploadFailed")));
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -121,7 +123,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
       setContent("");
       setShowTextForm(false);
     } catch (cause) {
-      setError(getErrorMessage(cause, "创建文档失败"));
+      setError(getErrorMessage(cause, t("knowledge.createFailed")));
     } finally {
       setUploading(false);
     }
@@ -137,7 +139,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
         setEditing(false);
       }
     } catch (cause) {
-      setError(getErrorMessage(cause, "删除失败"));
+      setError(getErrorMessage(cause, t("knowledge.deleteFailed")));
     }
   }
 
@@ -150,7 +152,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
       const res = await api<{ query: string; results: RagSearchResult[] }>("/rag/search", json("POST", { query: q, top_k: 5 }));
       setHits(res.results);
     } catch (cause) {
-      setError(getErrorMessage(cause, "检索失败"));
+      setError(getErrorMessage(cause, t("knowledge.searchFailed")));
     } finally {
       setSearching(false);
     }
@@ -176,8 +178,8 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
                     {selected.title}
                   </DialogTitle>
                   <DialogDescription className="mt-0.5 text-xs text-muted">
-                    {selected.chunk_count} 个片段 · {formatSize(selected.size)} · {selected.embedding_model ? "向量索引" : "关键词索引"}
-                    {!selected.editable ? " · PDF 只读" : ""}
+                    {t("knowledge.chunksCount", { count: selected.chunk_count })} · {formatSize(selected.size)} · {selected.embedding_model ? t("knowledge.vectorIndex") : t("knowledge.keywordIndex")}
+                    {!selected.editable ? t("knowledge.pdfReadOnly") : ""}
                   </DialogDescription>
                 </div>
               </div>
@@ -185,10 +187,10 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
               <>
                 <DialogTitle className="flex items-center gap-2 text-[16px] font-semibold tracking-tight text-ink">
                   <BookOpen size={18} className="shrink-0 text-muted" />
-                  <span>我的知识库</span>
+                  <span>{t("knowledge.title")}</span>
                 </DialogTitle>
                 <DialogDescription className="mt-1 text-[13px] text-muted">
-                  上传你的产品手册、品牌资料或长文档（PDF / MD / TXT / CSV），对话时自动检索引用。
+                  {t("knowledge.desc")}
                 </DialogDescription>
               </>
             )}
@@ -196,11 +198,11 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
           <div className="flex shrink-0 items-center gap-1.5">
             {selected?.editable && !editing && (
               <Button variant="outline" className="shrink-0 whitespace-nowrap" onClick={() => setEditing(true)}>
-                <Pencil size={14} /> 编辑
+                <Pencil size={14} /> {t("common.edit")}
               </Button>
             )}
             <DialogClose asChild>
-              <Button variant="ghost" className="shrink-0" aria-label="关闭">
+              <Button variant="ghost" className="shrink-0" aria-label={t("common.close")}>
                 <X size={16} />
               </Button>
             </DialogClose>
@@ -211,24 +213,24 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
           {error && <Alert>{error}</Alert>}
 
           {detailLoading ? (
-            <div className="py-12 text-center text-xs text-muted">正在加载文档内容…</div>
+            <div className="py-12 text-center text-xs text-muted">{t("knowledge.loadingDetail")}</div>
           ) : selected ? (
             editing ? (
               <div className="space-y-3">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-muted">文档标题</label>
+                  <label className="block text-xs font-medium text-muted">{t("knowledge.docTitleLabel")}</label>
                   <Input value={editTitle} onChange={e => setEditTitle(e.target.value)} maxLength={200} disabled={savingEdit} />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-muted">正文内容（保存后自动重新切分与建索引）</label>
+                  <label className="block text-xs font-medium text-muted">{t("knowledge.docContentLabel")}</label>
                   <Textarea rows={12} value={editContent} onChange={e => setEditContent(e.target.value)} disabled={savingEdit} />
                 </div>
                 <div className="flex justify-end gap-2 pt-1">
                   <Button variant="ghost" disabled={savingEdit} onClick={() => { setEditing(false); setEditTitle(selected.title); setEditContent(selected.content); }}>
-                    取消
+                    {t("common.cancel")}
                   </Button>
                   <Button variant="primary" disabled={savingEdit || !editTitle.trim() || !editContent.trim()} onClick={() => void saveEdit()}>
-                    {savingEdit ? "保存中…" : "保存并重索引"}
+                    {savingEdit ? t("common.saving") : t("knowledge.saveAndReindex")}
                   </Button>
                 </div>
               </div>
@@ -237,8 +239,8 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
                 {selected.chunks.map(chunk => (
                   <div key={chunk.chunk_index} className="rounded-xl border border-line-soft bg-elevated/35 p-3.5 text-xs">
                     <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
-                      <span>片段 #{chunk.chunk_index + 1}</span>
-                      <span>约 {chunk.token_estimate} tokens</span>
+                      <span>{t("knowledge.chunkLabel", { n: chunk.chunk_index + 1 })}</span>
+                      <span>{t("knowledge.approxTokens", { count: chunk.token_estimate })}</span>
                     </div>
                     <p className="whitespace-pre-wrap leading-relaxed text-text">{chunk.content}</p>
                   </div>
@@ -257,33 +259,33 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
                     onChange={e => void handleUpload(e.target.files?.[0])}
                   />
                   <Button variant="primary" className="shrink-0 whitespace-nowrap" disabled={uploading} onClick={() => fileRef.current?.click()}>
-                    <FileUp size={15} /> {uploading ? "索引中…" : "上传文档"}
+                    <FileUp size={15} /> {uploading ? t("knowledge.indexing") : t("knowledge.uploadDoc")}
                   </Button>
                   <Button variant="outline" className="shrink-0 whitespace-nowrap" disabled={uploading} onClick={() => setShowTextForm(v => !v)}>
-                    <Plus size={15} /> {showTextForm ? "收起录入" : "粘贴文本"}
+                    <Plus size={15} /> {showTextForm ? t("knowledge.collapsePaste") : t("knowledge.pasteText")}
                   </Button>
                 </div>
-                <span className="text-xs text-muted">共 {docs.length} 份个人文档</span>
+                <span className="text-xs text-muted">{t("knowledge.docCount", { count: docs.length })}</span>
               </div>
 
               {showTextForm && (
                 <div className="space-y-2.5 rounded-xl border border-line bg-elevated/50 p-3.5">
                   <Input
-                    placeholder="文档标题（例如：2026 品牌视觉与文案规范）"
+                    placeholder={t("knowledge.titlePlaceholder")}
                     value={title}
                     onChange={e => setTitle(e.target.value)}
                     maxLength={200}
                   />
                   <Textarea
                     rows={4}
-                    placeholder="粘贴正文内容，保存后自动切分并建立索引…"
+                    placeholder={t("knowledge.contentPlaceholder")}
                     value={content}
                     onChange={e => setContent(e.target.value)}
                   />
                   <div className="flex justify-end gap-2 pt-1">
-                    <Button variant="ghost" onClick={() => setShowTextForm(false)}>取消</Button>
+                    <Button variant="ghost" onClick={() => setShowTextForm(false)}>{t("common.cancel")}</Button>
                     <Button variant="primary" disabled={uploading || !title.trim() || !content.trim()} onClick={() => void handleCreateText()}>
-                      保存并索引
+                      {t("knowledge.saveAndIndex")}
                     </Button>
                   </div>
                 </div>
@@ -292,7 +294,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
               <div className="flex items-center gap-2">
                 <Input
                   className="min-w-0 flex-1"
-                  placeholder="检索知识库内容，输入关键词或问题…"
+                  placeholder={t("knowledge.searchPlaceholder")}
                   value={query}
                   onChange={e => setQuery(e.target.value)}
                   onKeyDown={e => { if (e.key === "Enter") void handleSearch(); }}
@@ -304,20 +306,20 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
                   onClick={() => void handleSearch()}
                 >
                   <Search size={14} />
-                  <span>{searching ? "检索中" : "检索"}</span>
+                  <span>{searching ? t("knowledge.searching") : t("knowledge.search")}</span>
                 </Button>
               </div>
 
               {hits !== null && (
                 <div className="space-y-2 rounded-xl border border-line bg-elevated/40 p-3.5">
                   <div className="flex items-center justify-between text-xs text-muted">
-                    <span>命中片段（{hits.length}）</span>
+                    <span>{t("knowledge.hitsHeading", { count: hits.length })}</span>
                     <button type="button" className="cursor-pointer hover:text-ink" onClick={() => setHits(null)}>
-                      清空结果
+                      {t("knowledge.clearHits")}
                     </button>
                   </div>
                   {hits.length === 0 ? (
-                    <p className="py-1 text-xs text-muted">未检索到相关内容，试试换个关键词。</p>
+                    <p className="py-1 text-xs text-muted">{t("knowledge.noHits")}</p>
                   ) : (
                     <div className="space-y-2">
                       {hits.map((hit, idx) => (
@@ -328,7 +330,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
                               <span className="ml-1.5 font-normal text-muted">#{hit.chunk_index + 1}</span>
                             </span>
                             <span className="shrink-0 rounded-full bg-elevated px-2 py-0.5 text-[11px] font-normal text-muted">
-                              匹配 {(hit.score * 100).toFixed(0)}%
+                              {t("knowledge.matchScore", { pct: (hit.score * 100).toFixed(0) })}
                             </span>
                           </div>
                           <p className="whitespace-pre-wrap leading-relaxed text-text">
@@ -343,12 +345,12 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
 
               <div className="space-y-2">
                 {loading ? (
-                  <div className="py-10 text-center text-xs text-muted">正在加载知识库…</div>
+                  <div className="py-10 text-center text-xs text-muted">{t("knowledge.loadingList")}</div>
                 ) : docs.length === 0 ? (
                   <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line py-10 text-center">
                     <BookOpen size={24} className="mb-2 text-muted opacity-70" />
-                    <p className="text-sm font-medium text-ink">还没有个人知识库文档</p>
-                    <p className="mt-1 text-xs text-muted">点击上方「上传文档」或「粘贴文本」，让 Agent 更懂你的业务资料。</p>
+                    <p className="text-sm font-medium text-ink">{t("knowledge.emptyTitle")}</p>
+                    <p className="mt-1 text-xs text-muted">{t("knowledge.emptyDesc")}</p>
                   </div>
                 ) : (
                   docs.map(doc => (
@@ -367,20 +369,20 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
                         <div className="min-w-0">
                           <div className="truncate text-sm font-medium text-ink">{doc.title}</div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-                            <span>{doc.chunk_count} 个片段</span>
+                            <span>{t("knowledge.chunksCount", { count: doc.chunk_count })}</span>
                             <span>·</span>
                             <span>{formatSize(doc.size)}</span>
                             <span>·</span>
-                            <span>{formatDateTime(doc.created_at)}</span>
+                            <span>{formatDateTimeFor(doc.created_at, locale)}</span>
                             <span>·</span>
-                            <span>{doc.embedding_model ? "向量索引" : "关键词索引"}</span>
+                            <span>{doc.embedding_model ? t("knowledge.vectorIndex") : t("knowledge.keywordIndex")}</span>
                           </div>
                         </div>
                       </button>
                       <Button
                         variant="ghost"
                         className="shrink-0 opacity-70 transition-opacity group-hover:opacity-100"
-                        aria-label={`删除 ${doc.title}`}
+                        aria-label={t("knowledge.deleteDocAria", { title: doc.title })}
                         onClick={() => void handleDelete(doc.id)}
                       >
                         <Trash2 size={15} />

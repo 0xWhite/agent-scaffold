@@ -1,12 +1,11 @@
 import { expect, test } from "@playwright/test";
+import { submitCreatorLoginModal } from "./helpers";
 
 test("new chat reuses the unsent draft and deletion never creates a replacement history entry", async ({ page }) => {
   const creations: string[] = [];
   page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/api/conversations")) creations.push(req.url()); });
   await page.goto("/");
-  await page.getByLabel("邮箱").fill("about@example.test");
-  await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  await submitCreatorLoginModal(page, "about@example.test", "fixture-password");
   const fresh = page.getByRole("button", { name: "新对话", exact: true });
   const input = page.getByRole("textbox", { name: "给 Zomeli 发送消息" });
   const history = page.getByRole("navigation", { name: "最近对话" });
@@ -58,9 +57,7 @@ test("new chat reuses the unsent draft and deletion never creates a replacement 
 test("mobile history can delete a different conversation without losing the open draft", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await page.getByLabel("邮箱").fill("about@example.test");
-  await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  await submitCreatorLoginModal(page, "about@example.test", "fixture-password");
   const input = page.getByRole("textbox", { name: "给 Zomeli 发送消息" });
   const title = "你是什么模型？";
   await input.fill(title);
@@ -82,9 +79,7 @@ test("mobile history can delete a different conversation without losing the open
 
 test("pin and rename from history without switching chats; settings survive reload", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("邮箱").fill("about@example.test");
-  await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  await submitCreatorLoginModal(page, "about@example.test", "fixture-password");
   const input = page.getByRole("textbox", { name: "给 Zomeli 发送消息" });
   const history = page.getByRole("navigation", {name: "最近对话"});
   const titles = ["你是什么模型？", "请问，你是什么模型？"];

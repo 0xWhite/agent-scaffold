@@ -1,10 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
+import { submitCreatorLoginModal } from "./helpers";
 
 async function login(page: Page, email: string) {
   await page.goto("/");
-  await page.getByLabel("邮箱").fill(email);
-  await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  await submitCreatorLoginModal(page, email, "fixture-password");
   await expect(page.getByRole("textbox", { name: "给 Zomeli 发送消息" })).toBeEditable();
 }
 

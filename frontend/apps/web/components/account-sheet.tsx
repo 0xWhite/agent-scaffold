@@ -1,9 +1,10 @@
 "use client";
 
-import { api, SITE_CONFIG, type Account, type HistoryEntry, type Points, type ProductInfo } from "@zomeli/api";
+import { api, type Account, type HistoryEntry, type Points, type ProductInfo } from "@zomeli/api";
 import { ArrowLeft, Info, LogOut, Plus, ReceiptText, X } from "lucide-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { AccountPoints, PointsLedger } from "./account-points";
+import { LanguageSwitcher, useI18n } from "./locale";
 import { ThemeSwitcher } from "./theme";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
@@ -14,14 +15,8 @@ import { Input } from "./ui/input";
 
 export type Sheet = "history" | "points" | "ledger" | "about";
 
-const sheets: Record<Sheet, { title: string; description: string }> = {
-  history: { title: "最近对话", description: "查看或开始对话" },
-  points: { title: "账户与积分", description: "查看账户余额和套餐" },
-  ledger: { title: "积分明细", description: "查看积分变动记录" },
-  about: { title: `关于 ${SITE_CONFIG.appName}`, description: "查看当前文本模型" },
-};
-
-function AboutZomeli() {
+function AboutApp() {
+  const { t } = useI18n();
   const [info, setInfo] = useState<ProductInfo | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -35,9 +30,9 @@ function AboutZomeli() {
 
   return (
     <dl className="grid gap-1.5 border-t border-line pt-3 text-[13px]">
-      <dt className="text-muted">当前配置的文本模型</dt>
+      <dt className="text-muted">{t("sheet.currentModelLabel")}</dt>
       <dd aria-live="polite" className="break-words font-semibold text-ink">
-        {failed ? "暂时无法读取" : info ? info.text_model ?? "未配置" : "正在读取…"}
+        {failed ? t("sheet.modelLoadFailed") : info ? info.text_model ?? t("sheet.modelUnconfigured") : t("sheet.modelLoading")}
       </dd>
     </dl>
   );
@@ -98,6 +93,14 @@ export function AccountDialogs({
   onConfirmDelete: () => void;
   onReturnToAction: (event: Event) => void;
 }) {
+  const { t } = useI18n();
+  const sheets: Record<Sheet, { title: string; description: string }> = {
+    history: { title: t("sheet.historyTitle"), description: t("sheet.historyDesc") },
+    points: { title: t("sheet.pointsTitle"), description: t("sheet.pointsDesc") },
+    ledger: { title: t("sheet.ledgerTitle"), description: t("sheet.ledgerDesc") },
+    about: { title: t("sheet.aboutTitle"), description: t("sheet.aboutDesc") },
+  };
+
   return (
     <>
       <Dialog open={sheet !== null} onOpenChange={open => { if (!open) onCloseSheet(); }}>
@@ -111,36 +114,40 @@ export function AccountDialogs({
           <div className="sheet-heading flex items-center justify-between gap-2">
             <div className="sheet-heading-title flex items-center gap-2">
               {sheet === "ledger" && (
-                <Button aria-label="返回账户与积分" tooltip="返回账户与积分" onClick={() => onSwitchLedger(false)}>
+                <Button aria-label={t("sheet.backToPoints")} tooltip={t("sheet.backToPoints")} onClick={() => onSwitchLedger(false)}>
                   <ArrowLeft size={18} aria-hidden="true" />
                 </Button>
               )}
               <DialogTitle ref={sheetTitle}>{sheets[sheet ?? "points"].title}</DialogTitle>
             </div>
-            <DialogClose asChild><Button tooltip="关闭" aria-label="关闭"><X size={18} /></Button></DialogClose>
+            <DialogClose asChild><Button tooltip={t("common.close")} aria-label={t("common.close")}><X size={18} /></Button></DialogClose>
           </div>
           <DialogDescription className="sr-only">{sheets[sheet ?? "points"].description}</DialogDescription>
           {sheet === "history" ? (
             <>
-              <Button variant="outline" disabled={controlsBusy} onClick={onNewConversation}><Plus size={16} /> 新对话</Button>
+              <Button variant="outline" disabled={controlsBusy} onClick={onNewConversation}><Plus size={16} /> {t("chat.newChat")}</Button>
               <div className="history-list">{conversationButtons}</div>
             </>
           ) : sheet === "about" ? (
-            <AboutZomeli />
+            <AboutApp />
           ) : sheet === "ledger" ? (
             <PointsLedger entries={points?.entries} />
           ) : (
             <>
               <AccountPoints email={account.email} points={points} />
               <ThemeSwitcher />
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-canvas px-3 py-2 text-[13px]">
+                <span className="text-text">{t("sheet.language")}</span>
+                <LanguageSwitcher />
+              </div>
               <Button ref={ledgerOpener} variant="outline" onClick={() => onSwitchLedger(true)}>
-                <ReceiptText size={15} aria-hidden="true" /> 积分明细
+                <ReceiptText size={15} aria-hidden="true" /> {t("sheet.ledgerTitle")}
               </Button>
               <Button variant="outline" onClick={onOpenAbout}>
-                <Info size={15} aria-hidden="true" /> 关于 {SITE_CONFIG.appName}
+                <Info size={15} aria-hidden="true" /> {t("sheet.aboutTitle")}
               </Button>
               <Button variant="outline" onClick={onLogout}>
-                <LogOut size={15} /> 退出登录
+                <LogOut size={15} /> {t("sheet.logout")}
               </Button>
             </>
           )}
@@ -149,11 +156,11 @@ export function AccountDialogs({
 
       <Dialog open={!!rename} onOpenChange={open => { if (!open && !editing) onCloseRename(); }}>
         <DialogContent className="account-sheet" onCloseAutoFocus={onReturnToAction}>
-          <DialogTitle>重命名对话</DialogTitle>
-          <DialogDescription className="sr-only">修改在最近对话中显示的名称</DialogDescription>
+          <DialogTitle>{t("sheet.renameTitle")}</DialogTitle>
+          <DialogDescription className="sr-only">{t("sheet.renameDesc")}</DialogDescription>
           <form className="grid gap-3.5" onSubmit={event => { event.preventDefault(); onSubmitRename(); }}>
             <Field>
-              <FieldLabel htmlFor="conversation-title">对话名称</FieldLabel>
+              <FieldLabel htmlFor="conversation-title">{t("sheet.conversationName")}</FieldLabel>
               <Input
                 id="conversation-title"
                 data-dialog-initial-focus
@@ -165,9 +172,9 @@ export function AccountDialogs({
             </Field>
             {editError && <Alert className="error">{editError}</Alert>}
             <div className="library-actions">
-              <DialogClose asChild><Button type="button" variant="outline" disabled={editing}>取消</Button></DialogClose>
+              <DialogClose asChild><Button type="button" variant="outline" disabled={editing}>{t("common.cancel")}</Button></DialogClose>
               <Button type="submit" variant="primary" disabled={!newTitle.trim() || editing}>
-                {editing ? "正在保存…" : "保存"}
+                {editing ? t("common.saving") : t("common.save")}
               </Button>
             </div>
           </form>
@@ -176,15 +183,15 @@ export function AccountDialogs({
 
       <AlertDialog open={!!remove} onOpenChange={open => { if (!open && !deleting) onCloseRemove(); }}>
         <AlertDialogContent className="account-sheet" onCloseAutoFocus={onReturnToAction}>
-          <AlertDialogTitle>删除对话？</AlertDialogTitle>
+          <AlertDialogTitle>{t("sheet.deleteTitle")}</AlertDialogTitle>
           <AlertDialogDescription>
-            删除「{remove?.title}」后无法恢复聊天记录。资产库、素材库和积分流水不受影响。
+            {t("sheet.deleteDesc", { title: remove?.title ?? "" })}
           </AlertDialogDescription>
           {deleteError && <Alert className="error">{deleteError}</Alert>}
           <div className="library-actions">
-            <AlertDialogCancel asChild><Button variant="outline" disabled={deleting}>取消</Button></AlertDialogCancel>
+            <AlertDialogCancel asChild><Button variant="outline" disabled={deleting}>{t("common.cancel")}</Button></AlertDialogCancel>
             <Button variant="destructive" disabled={deleting} onClick={onConfirmDelete}>
-              {deleting ? "正在删除…" : "确认删除"}
+              {deleting ? t("common.deleting") : t("sheet.confirmDelete")}
             </Button>
           </div>
         </AlertDialogContent>

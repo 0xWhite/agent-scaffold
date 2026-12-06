@@ -1,6 +1,9 @@
+"use client";
+
 import { ExternalLink } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { parseMarkdownBlocks } from "@/lib/markdown";
+import { useI18n } from "./locale";
 
 const INLINE_PATTERN = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>()[\]{}"']+)/g;
 const TRAILING_PUNCT = /[.,;:!?。，；：！？、）)】》」』'"]+$/;
@@ -49,10 +52,10 @@ function siteLabelForHost(host: string): string {
   return normalized;
 }
 
-function formatBareUrlLabel(href: string): string {
+function formatBareUrlLabel(href: string, locale: "zh" | "en"): string {
   try {
     const parsed = new URL(href);
-    const site = siteLabelForHost(parsed.hostname);
+    const site = locale === "en" ? parsed.hostname.toLowerCase().replace(/^www\./, "") : siteLabelForHost(parsed.hostname);
     const segments = parsed.pathname.split("/").filter(Boolean);
     const last = segments[segments.length - 1];
     if (last) {
@@ -67,13 +70,13 @@ function formatBareUrlLabel(href: string): string {
         return `${site} · ${cleanName}`;
       }
     }
-    return `${site} 网页`;
+    return locale === "en" ? `${site} page` : `${site} 网页`;
   } catch {
     return href;
   }
 }
 
-function renderInline(text: string): ReactNode[] {
+function renderInline(text: string, locale: "zh" | "en"): ReactNode[] {
   const parts = text.split(INLINE_PATTERN);
   return parts.map((part, idx) => {
     if (!part) return null;
@@ -85,7 +88,7 @@ function renderInline(text: string): ReactNode[] {
     }
     const link = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(part);
     if (link) {
-      const label = /^https?:\/\//.test(link[1].trim()) ? formatBareUrlLabel(link[2]) : link[1];
+      const label = /^https?:\/\//.test(link[1].trim()) ? formatBareUrlLabel(link[2], locale) : link[1];
       return (
         <a key={idx} href={link[2]} title={link[2]} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
           <span>{label}</span>
@@ -98,7 +101,7 @@ function renderInline(text: string): ReactNode[] {
       return (
         <Fragment key={idx}>
           <a href={href} title={href} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
-            <span>{formatBareUrlLabel(href)}</span>
+            <span>{formatBareUrlLabel(href, locale)}</span>
             <ExternalLink size={12} className="inline shrink-0 self-center opacity-75" aria-hidden="true" />
           </a>
           {trailing}
@@ -110,38 +113,39 @@ function renderInline(text: string): ReactNode[] {
 }
 
 export function MarkdownMessage({ content }: { content: string }) {
+  const { locale } = useI18n();
   const blocks = parseMarkdownBlocks(content);
   return (
     <div className="space-y-2 leading-relaxed">
       {blocks.map((block, index) => {
         if (block.type === "heading") {
           const size = block.level === 1 ? "text-base" : block.level === 2 ? "text-[15px]" : "text-sm";
-          return <h3 key={index} className={`${size} font-semibold text-ink`}>{renderInline(block.text)}</h3>;
+          return <h3 key={index} className={`${size} font-semibold text-ink`}>{renderInline(block.text, locale)}</h3>;
         }
         if (block.type === "ul") {
           return (
             <ul key={index} className="list-disc space-y-1 pl-5">
-              {block.items.map((item, i) => <li key={i}>{renderInline(item)}</li>)}
+              {block.items.map((item, i) => <li key={i}>{renderInline(item, locale)}</li>)}
             </ul>
           );
         }
         if (block.type === "ol") {
           return (
             <ol key={index} className="list-decimal space-y-1 pl-5">
-              {block.items.map((item, i) => <li key={i}>{renderInline(item)}</li>)}
+              {block.items.map((item, i) => <li key={i}>{renderInline(item, locale)}</li>)}
             </ol>
           );
         }
         if (block.type === "quote") {
           return (
             <blockquote key={index} className="border-l-2 border-line-strong pl-3 text-muted">
-              {block.lines.map((line, i) => <p key={i}>{renderInline(line)}</p>)}
+              {block.lines.map((line, i) => <p key={i}>{renderInline(line, locale)}</p>)}
             </blockquote>
           );
         }
         return (
           <div key={index} className="space-y-1">
-            {block.lines.map((line, i) => <p key={i}>{renderInline(line)}</p>)}
+            {block.lines.map((line, i) => <p key={i}>{renderInline(line, locale)}</p>)}
           </div>
         );
       })}

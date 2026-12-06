@@ -1,6 +1,7 @@
 "use client";
 
-import { SITE_CONFIG, type Artifact, type Execution, type InteractiveUiPayload, type Message, type ResolvedUserInput, type TodoListPayload } from "@zomeli/api";
+import type { Artifact, Execution, InteractiveUiPayload, Message, ResolvedUserInput, TodoListPayload } from "@zomeli/api";
+import { BRAND_NAME } from "@zomeli/i18n";
 import { FileText, Pencil, Quote, RefreshCw } from "lucide-react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
@@ -8,6 +9,7 @@ import { memo } from "react";
 import { useSmoothStream } from "@/lib/use-smooth-stream";
 import brandMark from "../../../assets/brand/zomeli-mark.svg";
 import { ChatAttachments } from "./chat-attachments";
+import { useI18n } from "./locale";
 import { MarkdownMessage } from "./markdown-message";
 import { detectActiveMediaStep, MediaGenerationPlaceholder } from "./media-placeholder";
 import { ResultCard } from "./result-card";
@@ -73,6 +75,7 @@ export const MessageList = memo(function MessageList({
   onReconnect,
   onSendFollowup,
 }: MessageListProps) {
+  const { t } = useI18n();
   const isStreamingActive = Boolean(loading || running);
   const smoothContent = useSmoothStream(streamingContent, isStreamingActive);
   const smoothReasoning = useSmoothStream(streamingReasoning, isStreamingActive);
@@ -81,7 +84,7 @@ export const MessageList = memo(function MessageList({
   const liveTodo = !hasAssistantForExec && todoList && todoList.id === executionId ? todoList.payload : null;
   const liveCards = !hasAssistantForExec && interactiveCards && interactiveCards.id === executionId ? interactiveCards.items : [];
   const liveResolved = !hasAssistantForExec && resolvedInputs && resolvedInputs.id === executionId ? resolvedInputs.items : [];
-  const isDrafting = isStreamingActive && steps.some(step => step.label.includes("撰写笔记草稿"));
+  const isDrafting = isStreamingActive && steps.some(step => step.label.includes("撰写笔记草稿") || step.label.toLowerCase().includes("drafting"));
   const showLiveProgress = (loading || sending || running || failed) && (!activeMedia || reconnecting || failed);
   const showLiveAssistant = Boolean(
     showLiveProgress || smoothContent || smoothReasoning || activeMedia || liveTodo || liveCards.length > 0 || liveResolved.length > 0
@@ -103,10 +106,10 @@ export const MessageList = memo(function MessageList({
         return (
           <article key={message.id} className={`chat-message ${message.role}`}>
             {message.role === "user"
-              ? <div className="avatar" aria-hidden="true">你</div>
+              ? <div className="avatar" aria-hidden="true">{t("message.youAvatar")}</div>
               : <Image src={brandMark} alt="" width={30} height={30} className="avatar" />}
             <div className="message-copy">
-              {message.role === "assistant" && <div className="message-author">{SITE_CONFIG.appName}</div>}
+              {message.role === "assistant" && <div className="message-author">{BRAND_NAME}</div>}
               {msgResolved.map(item => <ResolvedInputCard key={item.id} item={item} />)}
               {msgTodo && <TodoListCard todo={msgTodo} completed />}
               {msgSteps.length > 0 && <ProcessStepsSummary steps={msgSteps} />}
@@ -121,7 +124,7 @@ export const MessageList = memo(function MessageList({
                 <div className="user-bubble">
                   {message.content.split("\n").map((line, i) => <p key={i}>{line || " "}</p>)}
                 </div>
-              ) : !(message.artifacts?.length && message.content === "成果已更新。") && (
+              ) : !(message.artifacts?.length && (message.content === "成果已更新。" || message.content === "Artifact updated.")) && (
                 <MarkdownMessage content={message.content} />
               )}
               {msgCards.map(card => <InteractiveHtmlCard key={card.id} card={card} />)}
@@ -131,12 +134,12 @@ export const MessageList = memo(function MessageList({
               {message.role === "assistant" && message.citations && message.citations.length > 0 && (
                 <CitationsBar citations={message.citations} />
               )}
-              <div className="message-actions" role="group" aria-label={message.role === "user" ? "用户消息操作" : "回答操作"}>
+              <div className="message-actions" role="group" aria-label={message.role === "user" ? t("message.userActionsAria") : t("message.assistantActionsAria")}>
                 {message.role === "user" ? (
                   <Button
                     type="button"
-                    tooltip="重新编辑"
-                    aria-label="重新编辑"
+                    tooltip={t("message.reEdit")}
+                    aria-label={t("message.reEdit")}
                     disabled={controlsBusy || running}
                     onClick={() => onEditMessage(message.content)}
                   >
@@ -146,16 +149,16 @@ export const MessageList = memo(function MessageList({
                   <>
                     <Button
                       type="button"
-                      tooltip="直接用这次的原输入重新生成"
+                      tooltip={t("message.regenerateTooltip")}
                       disabled={controlsBusy || running}
                       onClick={() => onRegenerate(message.execution_id)}
                     >
-                      <RefreshCw size={14} />重新生成
+                      <RefreshCw size={14} />{t("message.regenerate")}
                     </Button>
                     <Button
                       type="button"
-                      tooltip="引用回答"
-                      aria-label="引用回答"
+                      tooltip={t("message.quote")}
+                      aria-label={t("message.quote")}
                       disabled={controlsBusy || running}
                       onClick={() => onQuote(message.execution_id, message.artifacts?.[0]?.data.title || message.content)}
                     >
@@ -175,7 +178,7 @@ export const MessageList = memo(function MessageList({
         <article className="chat-message assistant" aria-live="polite">
           <Image src={brandMark} alt="" width={30} height={30} className="avatar" />
           <div className="message-copy">
-            <div className="message-author">{SITE_CONFIG.appName}</div>
+            <div className="message-author">{BRAND_NAME}</div>
             {liveResolved.map(item => <ResolvedInputCard key={item.id} item={item} />)}
             {showLiveProgress && (
               <div className="my-1.5">
@@ -192,7 +195,7 @@ export const MessageList = memo(function MessageList({
             )}
             {smoothReasoning && (
               <details className="mb-2 rounded-lg border border-line bg-surface-subtle px-3 py-2 text-xs text-muted">
-                <summary className="cursor-pointer select-none font-medium">思考过程</summary>
+                <summary className="cursor-pointer select-none font-medium">{t("message.thinkingProcess")}</summary>
                 <div className="mt-1.5 whitespace-pre-wrap">{smoothReasoning}</div>
               </details>
             )}
@@ -202,7 +205,7 @@ export const MessageList = memo(function MessageList({
                 <div className="my-2 rounded-2xl border border-dashed border-line-strong bg-surface p-4">
                   <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted">
                     <FileText size={14} aria-hidden="true" />
-                    <span>稿件 · 正在撰写…</span>
+                    <span>{t("message.draftingBanner")}</span>
                   </div>
                   <MarkdownMessage content={smoothContent} />
                 </div>
@@ -217,32 +220,32 @@ export const MessageList = memo(function MessageList({
       )}
       {run?.status === "cancelled" && !sending && (
         <div>
-          <p className="run-status" role="status">已停止生成</p>
-          <div className="message-actions" role="group" aria-label="已停止的生成操作">
+          <p className="run-status" role="status">{t("message.stopped")}</p>
+          <div className="message-actions" role="group" aria-label={t("message.stoppedActionsAria")}>
             <Button
               type="button"
               disabled={controlsBusy || run.retryable === false}
               onClick={() => onRetry(run.id)}
             >
-              <RefreshCw size={14} aria-hidden="true" />重新生成
+              <RefreshCw size={14} aria-hidden="true" />{t("message.regenerate")}
             </Button>
             {run.retryable === false && (
-              <small className="text-xs text-muted">视频请求已提交或状态未确认，为避免重复扣费，暂不能重新生成。</small>
+              <small className="text-xs text-muted">{t("message.videoNoRetry")}</small>
             )}
           </div>
         </div>
       )}
       {(error || failed) && (
         <Alert className="error-block">
-          <span>{error || run?.error || "执行未完成"}</span>
+          <span>{error || run?.error || t("message.executionIncomplete")}</span>
           {run && failed && run.retryable !== false && (
             <Button variant="outline" disabled={controlsBusy} onClick={() => onRetry(run.id)}>
-              <RefreshCw size={14} /> 重试
+              <RefreshCw size={14} /> {t("common.retry")}
             </Button>
           )}
           {run && running && error && !loading && (
             <Button variant="outline" onClick={() => onReconnect(run)}>
-              <RefreshCw size={14} /> 重新连接
+              <RefreshCw size={14} /> {t("message.reconnect")}
             </Button>
           )}
         </Alert>

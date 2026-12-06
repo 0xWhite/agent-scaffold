@@ -22,6 +22,7 @@ from .auth import purge_expired_logins
 from .common import build_media_filename, derive_media_title
 from .db import Artifact, Asset, Execution, ExecutionApproval, ExecutionEvent, Revision, now
 from .editing import cover_ordinals, only_background, visible_length, wants_shorter_title
+from .i18n import language_instruction, translate_progress
 from .images import verified_image
 from .library_thumbnails import make_thumbnail
 from .library_video import video_metadata
@@ -76,6 +77,7 @@ class Worker:
         self.concurrency = max(1, concurrency or int(os.getenv("ZOMELI_WORKER_CONCURRENCY", "4")))
         self.modules = modules
         self._tasks = {}
+        self._exec_locales = {}
         self._last_purge = 0.0
 
     def cancel_local(self, key):
@@ -86,10 +88,11 @@ class Worker:
         self.wakeup.notify_execution(key)
 
     def progress(self, key, label, **meta):
+        localized_label = translate_progress(label, self._exec_locales.get(key, "zh"))
         with self.sessions.begin() as db:
             if self.renew(db, key):
                 extra = {k: v for k, v in meta.items() if v is not None}
-                append_event(db, key, "progress", label=label, **extra)
+                append_event(db, key, "progress", label=localized_label, **extra)
             else:
                 raise asyncio.CancelledError
         self.wakeup.notify_execution(key)
@@ -216,7 +219,10 @@ class Worker:
             ),
         )
         with bind_tracer(tracer):
-            await self._process_with_tracer(key, tracer)
+            try:
+                await self._process_with_tracer(key, tracer)
+            finally:
+                self._exec_locales.pop(key, None)
 
     def _pause_for_approval(
         self,
@@ -340,6 +346,9 @@ class Worker:
         system_prompt = chat_model.prompt("chat")
         if not settings.get("prompt.chat"):
             system_prompt += TOOL_CALLING_ADDENDUM
+        lang_hint = language_instruction(self._exec_locales.get(key, "zh"))
+        if lang_hint:
+            system_prompt += lang_hint
         if prompt_sections:
             system_prompt = f"{system_prompt}\n\n" + "\n\n".join(prompt_sections)
         images = tuple(context.get("images") or ())
@@ -604,12 +613,18 @@ class Worker:
     async def _process_with_tracer(self, key, tracer: ExecutionTracer):
         try:
             pending = await asyncio.to_thread(self._load_execution, key)
+            if pending and isinstance(pending.payload, dict) and pending.payload.get("locale") == "en":
+                self._exec_locales[key] = "en"
             if pending and pending.status == "running" and pending.video_task_id:
                 await self.poll_video(pending)
                 return
             row, context = await asyncio.to_thread(self.context, key)
             if row is None:
                 return
+            exec_locale = "en" if isinstance(row.payload, dict) and row.payload.get("locale") == "en" else "zh"
+            self._exec_locales[key] = exec_locale
+            if exec_locale == "en":
+                context["locale"] = "en"
             if ideas := context.get("unavailable_idea_selection"):
                 message = f"刚才列了 {len(ideas)} 个方向。你想选哪一个？"
                 await asyncio.to_thread(self.finish, row, context, IdeaReply(ideas=ideas, message=message), None, None, charge=False)
@@ -1241,29 +1256,52 @@ class Worker:
                     select(ExecutionEvent.id).where(ExecutionEvent.execution_id == row.id, ExecutionEvent.kind == "followups").limit(1)
                 )
                 if not has_followups:
-                    default_followups = {
-                        "draft": [
-                            {"label": "为这篇笔记做一组封面", "prompt": "根据刚才这篇笔记草稿，帮我生成一组小红书封面"},
-                            {"label": "标题再短一点", "prompt": "把刚才那篇稿件的标题缩短得更吸睛，正文不动"},
-                            {"label": "换个更口语的风格", "prompt": "把刚才那篇稿件改得更像真实用户分享、更口语化一些"},
-                        ],
-                        "research": [
-                            {"label": "按第 1 个角度成稿", "prompt": "按第 1 个方向帮我写一篇笔记草稿"},
-                            {"label": "补充痛点切入方向", "prompt": "再帮我补充 3 个从用户核心痛点切入的创作方向"},
-                        ],
-                        "cover": [
-                            {"label": "换第 1 张封面背景", "prompt": "用第 1 张封面，帮我换一个更清爽明亮的背景"},
-                            {"label": "再生成一组风格", "prompt": "换一种更有生活感的实拍风格，再生成一组封面"},
-                        ],
-                        "image": [
-                            {"label": "让这张图动起来", "prompt": "基于刚才生成的图片，帮我生成一段 5 秒展示视频"},
-                        ],
-                    }.get(artifact.get("kind") or "")
+                    exec_locale = "en" if isinstance(row.payload, dict) and row.payload.get("locale") == "en" else "zh"
+                    followups_by_locale = {
+                        "en": {
+                            "draft": [
+                                {"label": "Design covers for this post", "prompt": "Create a set of cover candidates based on the draft above."},
+                                {"label": "Make the headline punchier", "prompt": "Shorten the headline to be more click-worthy while keeping the body unchanged."},
+                                {"label": "Make it more conversational", "prompt": "Rewrite the draft in a more natural, authentic everyday voice."},
+                            ],
+                            "research": [
+                                {"label": "Draft angle #1", "prompt": "Write a post draft based on the first angle."},
+                                {"label": "Add 3 pain-point angles", "prompt": "Suggest 3 more angles starting from core user pain points."},
+                            ],
+                            "cover": [
+                                {"label": "Swap cover #1 background", "prompt": "Use the first cover and switch to a cleaner, brighter background."},
+                                {"label": "Try a lifestyle photo style", "prompt": "Generate another set of covers in a natural lifestyle photography style."},
+                            ],
+                            "image": [
+                                {"label": "Animate this image", "prompt": "Turn the generated image into a 5-second showcase video."},
+                            ],
+                        },
+                        "zh": {
+                            "draft": [
+                                {"label": "为这篇内容做一组封面", "prompt": "根据刚才这篇草稿，帮我生成一组配套视觉封面"},
+                                {"label": "标题再短一点", "prompt": "把刚才那篇稿件的标题缩短得更吸睛，正文不动"},
+                                {"label": "换个更口语的风格", "prompt": "把刚才那篇稿件改得更像真实用户分享、更口语化一些"},
+                            ],
+                            "research": [
+                                {"label": "按第 1 个角度成稿", "prompt": "按第 1 个方向帮我写一篇笔记草稿"},
+                                {"label": "补充痛点切入方向", "prompt": "再帮我补充 3 个从用户核心痛点切入的创作方向"},
+                            ],
+                            "cover": [
+                                {"label": "换第 1 张封面背景", "prompt": "用第 1 张封面，帮我换一个更清爽明亮的背景"},
+                                {"label": "再生成一组风格", "prompt": "换一种更有生活感的实拍风格，再生成一组封面"},
+                            ],
+                            "image": [
+                                {"label": "让这张图动起来", "prompt": "基于刚才生成的图片，帮我生成一段 5 秒展示视频"},
+                            ],
+                        },
+                    }
+                    default_followups = followups_by_locale[exec_locale].get(artifact.get("kind") or "")
                     if default_followups:
                         append_event(db, row.id, "followups", items=default_followups)
             if not message.strip() and not artifact:
                 raise ProviderError("模型未返回有效内容，请重试")
-            message = message.strip() or "成果已更新。"
+            exec_locale = "en" if isinstance(row.payload, dict) and row.payload.get("locale") == "en" else "zh"
+            message = message.strip() or ("Artifact updated." if exec_locale == "en" else "成果已更新。")
             save_answer(db, row, message)
             if isinstance(decision, IdeaReply):
                 append_event(db, row.id, "message", content=message, ideas=decision.ideas)

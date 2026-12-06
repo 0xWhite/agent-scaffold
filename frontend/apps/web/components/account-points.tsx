@@ -1,11 +1,15 @@
-import { ScrollArea } from "./ui/scroll-area";
-import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "./ui/collapsible";
-import { Alert, Empty, Skeleton } from "./ui/feedback";
-import { api, ledgerReason, type LedgerEntry, type Points, type UserPackages } from "@zomeli/api";
+"use client";
+
+import { api, formatDateTimeFor, ledgerReasonFor, type LedgerEntry, type Points, type UserPackages } from "@zomeli/api";
 import { useEffect, useState } from "react";
+import { useI18n } from "./locale";
 import { Button } from "./ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
+import { Alert, Empty, Skeleton } from "./ui/feedback";
+import { ScrollArea } from "./ui/scroll-area";
 
 export function AccountPoints({ email, points }: { email: string; points: Points | null }) {
+  const { locale, t } = useI18n();
   const [packages, setPackages] = useState<UserPackages | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -22,38 +26,39 @@ export function AccountPoints({ email, points }: { email: string; points: Points
 
   return <>
     <p>{email}</p>
-    <h3>{points ? `${points.balance} 积分` : "— 积分"}</h3>
+    <h3>{points ? t("points.balance", { count: points.balance }) : t("points.balancePlaceholder")}</h3>
     <section className="package-summary" aria-labelledby="current-package-title">
-      <h4 id="current-package-title">我的套餐</h4>
-      {error ? <Alert className="package-error"><span>{error}</span><Button variant="outline" onClick={() => { setError(""); setAttempt(attempt + 1); }}>重试</Button></Alert>
-        : !packages ? <div role="status"><span className="sr-only">正在读取套餐…</span><Skeleton /></div>
+      <h4 id="current-package-title">{t("points.myPackage")}</h4>
+      {error ? <Alert className="package-error"><span>{error}</span><Button variant="outline" onClick={() => { setError(""); setAttempt(attempt + 1); }}>{t("common.retry")}</Button></Alert>
+        : !packages ? <div role="status"><span className="sr-only">{t("points.loadingPackage")}</span><Skeleton /></div>
         : <>
           {packages.current ? <>
             <strong>{packages.current.plan_name}</strong>
-            <p>套餐可用 {packages.current.available} / {packages.current.points} 积分</p>
-            <p>到期时间：<time dateTime={packages.current.expires_at}>{new Date(packages.current.expires_at).toLocaleString("zh-CN")}</time></p>
-          </> : <p>当前没有生效的套餐。</p>}
-          <p>长期可用 {packages.permanent_points} 积分。套餐积分优先使用，到期未用完的部分失效。</p>
+            <p>{t("points.packageAvailable", { available: packages.current.available, total: packages.current.points })}</p>
+            <p>{t("points.expiresAt")}<time dateTime={packages.current.expires_at}>{formatDateTimeFor(packages.current.expires_at, locale)}</time></p>
+          </> : <p>{t("points.noActivePackage")}</p>}
+          <p>{t("points.permanentPoints", { count: packages.permanent_points })}</p>
         </>}
     </section>
     {packages && packages.plans.length > 0 && <Collapsible className="package-catalog">
-      <CollapsibleTrigger>查看可开通的套餐</CollapsibleTrigger><CollapsibleContent>
+      <CollapsibleTrigger>{t("points.viewAvailablePlans")}</CollapsibleTrigger><CollapsibleContent>
       <ul>{packages.plans.map(plan => <li key={plan.id}>
         <strong>{plan.name}</strong>
-        <p>{plan.points} 积分 · 有效期 {plan.duration_days} 天</p>
+        <p>{t("points.planSummary", { points: plan.points, days: plan.duration_days })}</p>
         {plan.description && <p>{plan.description}</p>}
       </li>)}</ul>
-      <p>如需开通，请联系管理员。</p>
+      <p>{t("points.contactAdminPlan")}</p>
     </CollapsibleContent></Collapsible>}
   </>;
 }
 
 export function PointsLedger({ entries }: { entries?: LedgerEntry[] }) {
-  if (!entries) return <div role="status"><span className="sr-only">正在读取积分明细…</span><Skeleton /></div>;
-  if (!entries.length) return <Empty className="points-empty">暂无积分变动。</Empty>;
+  const { locale, t } = useI18n();
+  if (!entries) return <div role="status"><span className="sr-only">{t("points.loadingLedger")}</span><Skeleton /></div>;
+  if (!entries.length) return <Empty className="points-empty">{t("points.ledgerEmpty")}</Empty>;
 
-  return <ScrollArea className="points-scroll" role="region" aria-label="积分明细滚动区" tabIndex={0}><ul className="points-list" aria-label="积分变动记录">{entries.map((entry, index) => <li key={`${entry.created_at}-${index}`}>
-    <span>{ledgerReason(entry.reason)}{entry.note && <small>{entry.note}</small>}<small>{new Date(entry.created_at).toLocaleString("zh-CN")}</small></span>
+  return <ScrollArea className="points-scroll" role="region" aria-label={t("points.ledgerScrollAria")} tabIndex={0}><ul className="points-list" aria-label={t("points.ledgerListAria")}>{entries.map((entry, index) => <li key={`${entry.created_at}-${index}`}>
+    <span>{ledgerReasonFor(entry.reason, locale)}{entry.note && <small>{entry.note}</small>}<small>{formatDateTimeFor(entry.created_at, locale)}</small></span>
     <strong>{entry.amount > 0 ? "+" : ""}{entry.amount}</strong>
   </li>)}</ul></ScrollArea>;
 }

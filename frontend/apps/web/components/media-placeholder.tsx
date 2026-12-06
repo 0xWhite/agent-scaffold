@@ -2,6 +2,7 @@
 
 import { Check, Clapperboard, ImageIcon, Layers, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useI18n } from "./locale";
 import type { RunStep } from "./run-progress";
 import { Tooltip } from "./ui/tooltip";
 
@@ -32,18 +33,19 @@ export function detectActiveMediaStep(steps: RunStep[]): ActiveMediaState | null
       };
     }
     if (step.kind === "progress") {
-      if (step.label.includes("视频")) {
-        const stage = step.label.includes("提交")
+      const lower = step.label.toLowerCase();
+      if (step.label.includes("视频") || lower.includes("video")) {
+        const stage = step.label.includes("提交") || lower.includes("submitting")
           ? "submitting"
-          : step.label.includes("保存")
+          : step.label.includes("保存") || lower.includes("saving")
             ? "saving"
             : "generating";
         return { kind: "video", ratio: "9:16", stage, label: step.label };
       }
-      if (step.label.includes("封面候选")) {
+      if (step.label.includes("封面候选") || lower.includes("cover candidate") || lower.includes("cover series")) {
         return { kind: "covers", ratio: "3:4", stage: "generating", label: step.label };
       }
-      if (step.label.includes("图片") || step.label.includes("封面")) {
+      if (step.label.includes("图片") || step.label.includes("封面") || lower.includes("image") || lower.includes("cover")) {
         return { kind: "image", ratio: "3:4", stage: "generating", label: step.label };
       }
     }
@@ -59,10 +61,10 @@ const RATIO_CLASS: Record<string, { aspect: string; maxWidth: string }> = {
   "16:9": { aspect: "aspect-video", maxWidth: "max-w-[420px]" },
 };
 
-const VIDEO_STAGES: { key: ActiveMediaState["stage"]; label: string }[] = [
-  { key: "submitting", label: "提交任务" },
-  { key: "generating", label: "渲染视频帧" },
-  { key: "saving", label: "保存资产" },
+const VIDEO_STAGE_KEYS: { key: ActiveMediaState["stage"]; labelKey: "media.stageSubmitting" | "media.stageGenerating" | "media.stageSaving" }[] = [
+  { key: "submitting", labelKey: "media.stageSubmitting" },
+  { key: "generating", labelKey: "media.stageGenerating" },
+  { key: "saving", labelKey: "media.stageSaving" },
 ];
 
 function formatElapsed(seconds: number) {
@@ -72,6 +74,7 @@ function formatElapsed(seconds: number) {
 }
 
 export function MediaGenerationPlaceholder({ state }: { state: ActiveMediaState }) {
+  const { t } = useI18n();
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
@@ -85,7 +88,7 @@ export function MediaGenerationPlaceholder({ state }: { state: ActiveMediaState 
   const box = RATIO_CLASS[state.ratio] ?? (state.kind === "video" ? RATIO_CLASS["9:16"] : RATIO_CLASS["3:4"]);
 
   if (state.kind === "video") {
-    const activeIndex = VIDEO_STAGES.findIndex(s => s.key === state.stage);
+    const activeIndex = VIDEO_STAGE_KEYS.findIndex(s => s.key === state.stage);
     return (
       <div
         role="status"
@@ -115,7 +118,7 @@ export function MediaGenerationPlaceholder({ state }: { state: ActiveMediaState 
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-2.5 py-1 text-[11px] font-medium text-indigo-100 backdrop-blur-md">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-              AI 视频渲染中
+              {t("media.videoRendering")}
             </span>
             <span className="rounded-full bg-black/30 px-2 py-0.5 text-[11px] tabular-nums text-slate-300 backdrop-blur-sm">
               {state.ratio} · {formatElapsed(elapsed)}
@@ -148,7 +151,7 @@ export function MediaGenerationPlaceholder({ state }: { state: ActiveMediaState 
           {/* Bottom 3-stage stepper + progress */}
           <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/30 p-2.5 backdrop-blur-md">
             <div className="flex items-center justify-between gap-1 text-[10px]">
-              {VIDEO_STAGES.map((item, idx) => {
+              {VIDEO_STAGE_KEYS.map((item, idx) => {
                 const done = idx < activeIndex;
                 const current = idx === activeIndex;
                 return (
@@ -167,7 +170,7 @@ export function MediaGenerationPlaceholder({ state }: { state: ActiveMediaState 
                         }`}
                       />
                     )}
-                    {item.label}
+                    {t(item.labelKey)}
                   </span>
                 );
               })}
@@ -176,7 +179,7 @@ export function MediaGenerationPlaceholder({ state }: { state: ActiveMediaState 
               <div className="media-placeholder-bar h-full w-2/5 rounded-full bg-gradient-to-r from-indigo-400 via-sky-300 to-emerald-300" />
             </div>
             <div className="text-center text-[10px] text-slate-300/80">
-              视频渲染通常需 1-2 分钟，离开页面也会在后台继续
+              {t("media.videoNotice")}
             </div>
           </div>
         </div>
@@ -185,7 +188,11 @@ export function MediaGenerationPlaceholder({ state }: { state: ActiveMediaState 
   }
 
   const isCovers = state.kind === "covers";
-  const badgeText = isCovers ? "生成封面候选中" : state.label.includes("修改") ? "封面精修中" : "AI 绘图中";
+  const badgeText = isCovers
+    ? t("media.coversGenerating")
+    : state.label.includes("修改") || state.label.toLowerCase().includes("edit")
+      ? t("media.coverEditing")
+      : t("media.imageGenerating");
 
   return (
     <div
@@ -253,7 +260,7 @@ export function MediaGenerationPlaceholder({ state }: { state: ActiveMediaState 
               </p>
             </Tooltip>
           ) : (
-            <p className="text-[11px] text-[#ada9a1]">正在构图与渲染细节，请稍候…</p>
+            <p className="text-[11px] text-[#ada9a1]">{t("media.imageHint")}</p>
           )}
         </div>
       </div>

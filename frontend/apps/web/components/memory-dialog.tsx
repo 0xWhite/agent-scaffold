@@ -3,24 +3,13 @@
 import { api, getErrorMessage, json, type UserMemory } from "@zomeli/api";
 import { Brain, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useI18n } from "./locale";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Alert } from "./ui/feedback";
 import { Textarea } from "./ui/textarea";
 
-const CATEGORY_LABELS: Record<UserMemory["category"], string> = {
-  preference: "偏好习惯",
-  profile: "背景身份",
-  fact: "事实信息",
-  goal: "目标计划",
-  other: "其他",
-};
-
-const SOURCE_LABELS: Record<UserMemory["source"], string> = {
-  manual: "手动添加",
-  tool: "Agent 记录",
-  auto: "对话自动提炼",
-};
+const CATEGORIES: UserMemory["category"][] = ["preference", "profile", "fact", "goal", "other"];
 
 export function MemoryDialog({
   open,
@@ -29,6 +18,20 @@ export function MemoryDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t } = useI18n();
+  const categoryLabels: Record<UserMemory["category"], string> = {
+    preference: t("memory.catPreference"),
+    profile: t("memory.catProfile"),
+    fact: t("memory.catFact"),
+    goal: t("memory.catGoal"),
+    other: t("memory.catOther"),
+  };
+  const sourceLabels: Record<UserMemory["source"], string> = {
+    manual: t("memory.srcManual"),
+    tool: t("memory.srcTool"),
+    auto: t("memory.srcAuto"),
+  };
+
   const [items, setItems] = useState<UserMemory[]>([]);
   const [autoExtract, setAutoExtract] = useState(true);
   const [savingSetting, setSavingSetting] = useState(false);
@@ -51,11 +54,11 @@ export function MemoryDialog({
       setItems(list);
       setAutoExtract(Boolean(setting.auto_extract));
     } catch (cause) {
-      setError(getErrorMessage(cause, "加载记忆列表失败"));
+      setError(getErrorMessage(cause, t("memory.loadFailed")));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (open) void load();
@@ -69,7 +72,7 @@ export function MemoryDialog({
       const res = await api<{ auto_extract: boolean }>("/memories/settings", json("PATCH", { auto_extract: next }));
       setAutoExtract(Boolean(res.auto_extract));
     } catch (cause) {
-      setError(getErrorMessage(cause, "更新自动提炼设置失败"));
+      setError(getErrorMessage(cause, t("memory.updateSettingFailed")));
     } finally {
       setSavingSetting(false);
     }
@@ -86,7 +89,7 @@ export function MemoryDialog({
       setShowManualForm(false);
       await load();
     } catch (cause) {
-      setError(getErrorMessage(cause, "添加记忆失败"));
+      setError(getErrorMessage(cause, t("memory.addFailed")));
     } finally {
       setSaving(false);
     }
@@ -98,7 +101,7 @@ export function MemoryDialog({
       const updated = await api<UserMemory>(`/memories/${item.id}`, json("PATCH", { enabled: !item.enabled }));
       setItems(cur => cur.map(m => m.id === updated.id ? updated : m));
     } catch (cause) {
-      setError(getErrorMessage(cause, "更新状态失败"));
+      setError(getErrorMessage(cause, t("memory.toggleFailed")));
     }
   }
 
@@ -108,7 +111,7 @@ export function MemoryDialog({
       await api(`/memories/${id}`, { method: "DELETE" });
       setItems(cur => cur.filter(m => m.id !== id));
     } catch (cause) {
-      setError(getErrorMessage(cause, "删除记忆失败"));
+      setError(getErrorMessage(cause, t("memory.deleteFailed")));
     }
   }
 
@@ -121,14 +124,14 @@ export function MemoryDialog({
           <div className="min-w-0">
             <DialogTitle className="flex items-center gap-2 text-[16px] font-semibold tracking-tight text-ink">
               <Brain size={18} className="shrink-0 text-muted" />
-              <span>长期记忆</span>
+              <span>{t("memory.title")}</span>
             </DialogTitle>
             <DialogDescription className="mt-1 text-[13px] text-muted">
-              系统会在对话后自动提炼你的长期偏好、背景与关键事实；可随时停用或删除。
+              {t("memory.desc")}
             </DialogDescription>
           </div>
           <DialogClose asChild>
-            <Button variant="ghost" className="shrink-0" aria-label="关闭">
+            <Button variant="ghost" className="shrink-0" aria-label={t("common.close")}>
               <X size={16} />
             </Button>
           </DialogClose>
@@ -141,10 +144,10 @@ export function MemoryDialog({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-sm font-medium text-ink">
                 <Sparkles size={14} className="text-muted shrink-0" />
-                <span>自动从对话提炼记忆</span>
+                <span>{t("memory.autoExtractTitle")}</span>
               </div>
               <p className="mt-0.5 text-xs text-muted">
-                开启后，每轮对话结束会在后台自动识别并更新你的长期偏好与事实（不额外消耗积分）。
+                {t("memory.autoExtractDesc")}
               </p>
             </div>
             <Button
@@ -153,7 +156,7 @@ export function MemoryDialog({
               disabled={savingSetting}
               onClick={() => void toggleAutoExtract()}
             >
-              {autoExtract ? "已开启" : "已关闭"}
+              {autoExtract ? t("memory.enabled") : t("memory.disabled")}
             </Button>
           </div>
 
@@ -164,35 +167,35 @@ export function MemoryDialog({
                 onClick={() => setFilter("all")}
                 className={`rounded-full px-2.5 py-1 transition-colors ${filter === "all" ? "bg-elevated font-medium text-ink" : "text-muted hover:text-ink"}`}
               >
-                全部 ({items.length})
+                {t("memory.allCount", { count: items.length })}
               </button>
-              {(Object.keys(CATEGORY_LABELS) as UserMemory["category"][]).map(cat => (
+              {CATEGORIES.map(cat => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setFilter(cat)}
                   className={`rounded-full px-2.5 py-1 transition-colors ${filter === cat ? "bg-elevated font-medium text-ink" : "text-muted hover:text-ink"}`}
                 >
-                  {CATEGORY_LABELS[cat]}
+                  {categoryLabels[cat]}
                 </button>
               ))}
             </div>
             <Button type="button" variant="outline" onClick={() => setShowManualForm(v => !v)}>
-              <Plus size={14} /> {showManualForm ? "收起手动添加" : "手动补充"}
+              <Plus size={14} /> {showManualForm ? t("memory.collapseManual") : t("memory.addManual")}
             </Button>
           </div>
 
           {showManualForm && (
             <form className="space-y-3 rounded-xl border border-line-soft bg-elevated/30 p-3.5" onSubmit={addMemory}>
               <div className="flex flex-wrap items-center gap-1.5">
-                {(Object.keys(CATEGORY_LABELS) as UserMemory["category"][]).map(cat => (
+                {CATEGORIES.map(cat => (
                   <button
                     key={cat}
                     type="button"
                     onClick={() => setCategory(cat)}
                     className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${category === cat ? "border-line-strong bg-primary text-on-primary font-medium" : "border-line bg-surface text-muted hover:text-ink"}`}
                   >
-                    {CATEGORY_LABELS[cat]}
+                    {categoryLabels[cat]}
                   </button>
                 ))}
               </div>
@@ -202,21 +205,21 @@ export function MemoryDialog({
                   value={content}
                   onChange={e => setContent(e.target.value)}
                   maxLength={500}
-                  placeholder="例如：回答尽量简洁分点，优先给出可执行结论…"
+                  placeholder={t("memory.inputPlaceholder")}
                   className="flex-1"
                 />
                 <Button type="submit" variant="primary" className="shrink-0 whitespace-nowrap" disabled={saving || !content.trim()}>
-                  <Plus size={15} /> {saving ? "保存中…" : "记住"}
+                  <Plus size={15} /> {saving ? t("common.saving") : t("memory.remember")}
                 </Button>
               </div>
             </form>
           )}
 
           <div className="space-y-2.5">
-            {loading && <div className="py-10 text-center text-xs text-muted">正在加载记忆…</div>}
+            {loading && <div className="py-10 text-center text-xs text-muted">{t("memory.loading")}</div>}
             {!loading && visible.length === 0 && (
               <div className="rounded-xl border border-dashed border-line py-10 text-center text-xs text-muted">
-                暂无长期记忆。正常对话即可由系统自动提炼，也可点击右上角「手动补充」。
+                {t("memory.empty")}
               </div>
             )}
             {visible.map(item => (
@@ -226,16 +229,16 @@ export function MemoryDialog({
               >
                 <div className="min-w-0 flex-1">
                   <div className="mb-1.5 flex items-center gap-1.5">
-                    <span className="rounded-md bg-elevated px-1.5 py-0.5 text-[11px] text-muted">{CATEGORY_LABELS[item.category] ?? item.category}</span>
-                    <span className="rounded-md border border-line-soft px-1.5 py-0.5 text-[11px] text-muted">{SOURCE_LABELS[item.source]}</span>
+                    <span className="rounded-md bg-elevated px-1.5 py-0.5 text-[11px] text-muted">{categoryLabels[item.category] ?? item.category}</span>
+                    <span className="rounded-md border border-line-soft px-1.5 py-0.5 text-[11px] text-muted">{sourceLabels[item.source]}</span>
                   </div>
                   <p className="break-words whitespace-pre-wrap text-sm text-ink">{item.content}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <Button type="button" variant="outline" onClick={() => void toggleEnabled(item)}>
-                    {item.enabled ? "已生效" : "已停用"}
+                    {item.enabled ? t("memory.active") : t("memory.inactive")}
                   </Button>
-                  <Button type="button" variant="ghost" aria-label="删除记忆" onClick={() => void removeMemory(item.id)}>
+                  <Button type="button" variant="ghost" aria-label={t("memory.deleteAria")} onClick={() => void removeMemory(item.id)}>
                     <Trash2 size={14} />
                   </Button>
                 </div>

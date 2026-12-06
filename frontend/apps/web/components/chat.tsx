@@ -5,19 +5,23 @@ import { HistoryRow } from "./history-row";
 import { ChatAttachments, type PendingUpload } from "./chat-attachments";
 import { Alert } from "./ui/feedback";
 import { restoreFocusWithoutTooltip } from "./ui/tooltip";
-import { api, ApiError, fetchCapabilities, getErrorMessage, hasModule, isActive, json, onUnauthorized, SITE_CONFIG, type Account, type AgentSkill, type Artifact, type Attachment, type Capabilities, type Detail, type Execution, type ExecutionApproval, type InteractiveUiPayload, type LibraryItem, type HistoryEntry, type Points, type ResolvedUserInput, type Target, type TodoItem, type TodoListPayload, type Turn } from "@zomeli/api";
+import { api, ApiError, fetchCapabilities, getErrorMessage, hasModule, isActive, json, onUnauthorized, type Account, type AgentSkill, type Artifact, type Attachment, type Capabilities, type Detail, type Execution, type ExecutionApproval, type InteractiveUiPayload, type LibraryItem, type HistoryEntry, type Points, type ResolvedUserInput, type Target, type TodoItem, type TodoListPayload, type Turn } from "@zomeli/api";
+import { landingContent } from "@zomeli/i18n";
 import { ArrowRight, BookOpen, Brain, ChevronDown, ChevronRight, Coins, FileText, FolderOpen, Images, LayoutGrid, Lightbulb, Menu, PanelRightOpen, Plus, Quote, Sparkles, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
+import brandMark from "../../../assets/brand/zomeli-mark.svg";
 import coverArt from "@/assets/starter/cover.webp";
 import draftArt from "@/assets/starter/draft.webp";
 import researchArt from "@/assets/starter/research.webp";
 import { sleepWithSignal, streamEvents, type EventFrame } from "@/lib/sse";
 import { AccountDialogs, type Sheet } from "./account-sheet";
-import { AuthLoadingScreen, AuthScreen, Brand } from "./auth-screen";
+import { AuthDialog, AuthLoadingScreen, Brand } from "./auth-screen";
 import { ImageLightbox, type LightboxImage } from "./image-lightbox";
 import { Composer, type ComposerHandle } from "./composer";
+import { LandingPage } from "./landing-page";
+import { LanguageSwitcher, useI18n } from "./locale";
 import { MessageList } from "./message-list";
 import { ThemeToggle } from "./theme";
 import { Button } from "./ui/button";
@@ -31,13 +35,11 @@ const SkillsDialog = dynamic(() => import("./skills-dialog").then(m => m.SkillsD
 const MemoryDialog = dynamic(() => import("./memory-dialog").then(m => m.MemoryDialog), { ssr: false });
 const ApprovalCard = dynamic(() => import("./approval-card").then(m => m.ApprovalCard), { ssr: false });
 
-const exampleIcons = { research: Lightbulb, draft: FileText, cover: Images };
-const exampleArt = { research: researchArt, draft: draftArt, cover: coverArt };
-const examples = SITE_CONFIG.starterExamples.map(item => ({
-  ...item,
-  Icon: exampleIcons[item.kind],
-  art: exampleArt[item.kind],
-}));
+const STARTER_META = {
+  research: { Icon: Lightbulb, art: researchArt },
+  draft: { Icon: FileText, art: draftArt },
+  cover: { Icon: Images, art: coverArt },
+} as const;
 
 function readSavedConversation(): string | null {
   try {
@@ -49,13 +51,13 @@ function readSavedConversation(): string | null {
   }
 }
 
-function saveActiveConversation(id: string, showLibrary = false) {
+function saveActiveConversation(id: string, view?: "library" | "home") {
   try {
     localStorage.setItem("zomeli.activeConversation", id);
     const url = new URL(window.location.href);
     if (id) url.searchParams.set("c", id);
     else url.searchParams.delete("c");
-    if (showLibrary) url.searchParams.set("view", "library");
+    if (view) url.searchParams.set("view", view);
     else url.searchParams.delete("view");
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
   } catch {
@@ -69,6 +71,7 @@ const MAX_FILE_BYTES = 8_000_000;
 const RETRY_DELAYS = [400, 1200, 2500];
 
 export function ChatApp() {
+  const { locale, t } = useI18n();
   const [authState, setAuthState] = useState<"loading" | "authenticated" | "unauthenticated">("loading");
   const [account, setAccount] = useState<Account | null>(null);
   const [points, setPoints] = useState<Points | null>(null);
@@ -110,6 +113,11 @@ export function ChatApp() {
   const [authError, setAuthError] = useState("");
   const [signingIn, setSigningIn] = useState(false);
   const [loginReady, setLoginReady] = useState(false);
+  const [showLanding, setShowLanding] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [pendingPrompt, setPendingPrompt] = useState("");
+  const [queuedPrompt, setQueuedPrompt] = useState("");
+  const savedDraftBeforeLanding = useRef<string | null>(null);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState(false);
@@ -177,7 +185,7 @@ export function ChatApp() {
     setAttachments(next.id ? [] : unsent.current.files);
     setSheet(null); setLibrary(false); setPicker(false); setMobileTab("chat");
     setShowWorkspace(false); setActiveArtifact(""); setPreview(undefined);
-    saveActiveConversation(next.id, false);
+    saveActiveConversation(next.id);
   }, []);
 
   const loadDetail = useCallback(async (id: string) => {
@@ -192,12 +200,17 @@ export function ChatApp() {
   }, [displayChat]);
 
   const startConversation = useCallback(async (history: HistoryEntry[]) => {
+    const initialView = new URLSearchParams(window.location.search).get("view");
     const preferred = readSavedConversation();
     const session = preferred === "" ? undefined : history.find(item => item.id === preferred) ?? history[0];
     if (session) await loadDetail(session.id);
     else displayChat(blankChat);
-    if (new URLSearchParams(window.location.search).get("view") === "library") {
+    if (initialView === "library") {
       setLibrary(true);
+      saveActiveConversation(session?.id ?? "", "library");
+    } else if (initialView === "home") {
+      setShowLanding(true);
+      saveActiveConversation(session?.id ?? "", "home");
     }
   }, [loadDetail, displayChat]);
 
@@ -206,8 +219,11 @@ export function ChatApp() {
       if (cause instanceof ApiError && cause.status === 401) {
         setAccount(null);
         setAuthState("unauthenticated");
+        if (new URLSearchParams(window.location.search).get("login") === "1") {
+          setLoginOpen(true);
+        }
       } else {
-        setError(getErrorMessage(cause, "加载账户信息失败，请刷新重试"));
+        setError(getErrorMessage(cause, t("chat.loadAccountFailed")));
         setAuthState(current => current === "authenticated" ? current : "unauthenticated");
       }
     });
@@ -218,6 +234,9 @@ export function ChatApp() {
     uploadController.current?.abort();
     setAccount(null);
     setAuthState("unauthenticated");
+    setShowLanding(false);
+    setLoginOpen(false);
+    setPendingPrompt("");
     setDetail(null);
     setSheet(null);
     setLibrary(false);
@@ -288,10 +307,10 @@ export function ChatApp() {
         id,
         kind: "progress",
         label: activeItem
-          ? `正在执行：${activeItem.text}`
+          ? t("chat.todoRunning", { text: activeItem.text })
           : allDone
-            ? `已完成任务清单：${data.title}`
-            : `已更新任务清单：${data.title}`,
+            ? t("chat.todoDone", { title: data.title })
+            : t("chat.todoUpdated", { title: data.title }),
       };
       setProgress(current => ({ id: run.id, steps: current?.id === run.id ? [...current.steps, step] : [step] }));
     }
@@ -304,7 +323,7 @@ export function ChatApp() {
       const step: RunStep = {
         id,
         kind: "progress",
-        label: typeof data.label === "string" ? data.label : `已生成卡片：${data.title}`,
+        label: typeof data.label === "string" ? data.label : t("chat.cardGenerated", { title: data.title }),
       };
       setProgress(current => ({ id: run.id, steps: current?.id === run.id ? [...current.steps, step] : [step] }));
     }
@@ -375,7 +394,7 @@ export function ChatApp() {
           consecutiveFailures += 1;
         }
       }
-      setError("任务连接中断，可以重新连接查看进度");
+      setError(t("chat.streamDisconnected"));
     } catch (cause) {
       if (active.signal.aborted) return;
       setError(getErrorMessage(cause));
@@ -400,10 +419,49 @@ export function ChatApp() {
     const fields = new FormData(event.currentTarget);
     try {
       await api<Account>("/auth/user/login", json("POST", { email: fields.get("email"), password: fields.get("password") }));
-      unsent.current = { text: "", files: [] };
-      await startConversation(await loadAccount());
+      const history = await loadAccount();
+      const nextPrompt = pendingPrompt.trim();
+      setLoginOpen(false);
+      setShowLanding(false);
+      setPendingPrompt("");
+      if (nextPrompt) {
+        unsent.current = { text: nextPrompt, files: [] };
+        displayChat(blankChat);
+        setQueuedPrompt(nextPrompt);
+      } else {
+        unsent.current = { text: "", files: [] };
+        await startConversation(history);
+      }
     } catch (cause) { setAuthError((cause as Error).message); }
     finally { setSigningIn(false); }
+  }
+
+  function openLanding() {
+    savedDraftBeforeLanding.current = composerRef.current?.getDraft() ?? null;
+    setShowLanding(true);
+    saveActiveConversation(detail?.id ?? "", "home");
+    window.scrollTo({ top: 0 });
+  }
+
+  function enterWorkspace() {
+    setShowLanding(false);
+    saveActiveConversation(detail?.id ?? "", library ? "library" : undefined);
+  }
+
+  function handleLandingPrompt(prompt: string) {
+    const trimmed = prompt.trim();
+    if (!trimmed) return;
+    if (account) {
+      ++navSequence.current;
+      unsent.current = { text: trimmed, files: [] };
+      displayChat(blankChat);
+      setQueuedPrompt(trimmed);
+      setShowLanding(false);
+    } else {
+      setPendingPrompt(trimmed);
+      setAuthError("");
+      setLoginOpen(true);
+    }
   }
 
   function newConversation() {
@@ -430,12 +488,12 @@ export function ChatApp() {
     const sequence = navSequence.current;
     const selected = Array.from(files).slice(0, 4 - attachments.length);
     const warnings: string[] = [];
-    if (selected.length < files.length) warnings.push("每条消息最多添加 4 个附件，已选取前面的文件。");
+    if (selected.length < files.length) warnings.push(t("chat.maxAttachmentsWarning"));
     const valid = selected.filter(file => {
       const isVideo = /\.(mp4|webm)$/i.test(file.name) || file.type.startsWith("video/");
       const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_FILE_BYTES;
       if (file.size === 0 || file.size > maxBytes) {
-        warnings.push(`${file.name}：附件大小须在 ${Math.round(maxBytes / 1_000_000)} MB 以内`);
+        warnings.push(t("chat.fileTooLarge", { name: file.name, mb: Math.round(maxBytes / 1_000_000) }));
         return false;
       }
       return true;
@@ -487,8 +545,8 @@ export function ChatApp() {
   }
 
   async function attachMaterial(item: LibraryItem) {
-    if (!detail || controlsBusy) throw new Error("请稍后再试");
-    if (attachments.length >= 4) throw new Error("每条消息最多添加 4 个附件");
+    if (!detail || controlsBusy) throw new Error(t("chat.tryAgainLater"));
+    if (attachments.length >= 4) throw new Error(t("chat.maxAttachmentsError"));
     setUploading(true);
     try {
       const attachment = await api<Attachment>(`/conversations/${await conversationId()}/materials/${item.id}`, { method: "POST" });
@@ -499,7 +557,7 @@ export function ChatApp() {
 
   function toggleLibrary(open: boolean) {
     setLibrary(open); setSheet(null);
-    saveActiveConversation(detail?.id ?? "", open);
+    saveActiveConversation(detail?.id ?? "", open ? "library" : undefined);
     if (!open) requestAnimationFrame(() => {
       const button = libraryOpener.current;
       if (button?.getClientRects().length) button.focus();
@@ -556,7 +614,7 @@ export function ChatApp() {
         : await api<Execution>(`/conversations/${id}/executions`, json("POST", payload));
       const snapshot = await api<Detail>(`/conversations/${id}`);
       if (!detail.id) unsent.current = { text: "", files: [] };
-      saveActiveConversation(id, false);
+      saveActiveConversation(id);
       setSessions(current => [{ id, title: snapshot.title, pinned: snapshot.pinned }, ...current.filter(item => item.id !== id)]
         .sort((a, b) => Number(b.pinned) - Number(a.pinned)));
       setDetail(snapshot);
@@ -635,43 +693,96 @@ export function ChatApp() {
     try {
       await api("/auth/user/logout", { method: "POST" });
       controller.current?.abort(); uploadController.current?.abort();
-      setAccount(null); setAuthState("unauthenticated"); setDetail(null); setSheet(null); setLibrary(false); setPicker(false);
+      setAccount(null); setAuthState("unauthenticated"); setShowLanding(false); setLoginOpen(false); setPendingPrompt("");
+      setDetail(null); setSheet(null); setLibrary(false); setPicker(false);
     } catch (cause) { setError(getErrorMessage(cause)); }
   }
 
   useEffect(() => { setLoginReady(true); }, []);
 
+  useEffect(() => {
+    if (!account || showLanding || !detail) return;
+    if (queuedPrompt) {
+      const prompt = queuedPrompt;
+      setQueuedPrompt("");
+      savedDraftBeforeLanding.current = null;
+      composerRef.current?.setDraft(prompt);
+      composerRef.current?.focus();
+      return;
+    }
+    if (savedDraftBeforeLanding.current !== null) {
+      const draft = savedDraftBeforeLanding.current;
+      savedDraftBeforeLanding.current = null;
+      composerRef.current?.setDraft(draft);
+    }
+  }, [account, showLanding, detail, queuedPrompt]);
+
   if (authState === "loading") return <AuthLoadingScreen />;
 
-  if (!account) return <AuthScreen authError={authError} loginReady={loginReady} signingIn={signingIn} onLogin={login} />;
+  if (!account || showLanding) {
+    return (
+      <>
+        <LandingPage
+          account={account}
+          onOpenLogin={() => { setPendingPrompt(""); setAuthError(""); setLoginOpen(true); }}
+          onEnterWorkspace={enterWorkspace}
+          onSubmitPrompt={handleLandingPrompt}
+        />
+        {!account && (
+          <AuthDialog
+            open={loginOpen}
+            onOpenChange={open => {
+              setLoginOpen(open);
+              if (!open) setAuthError("");
+            }}
+            pendingPrompt={pendingPrompt}
+            authError={authError}
+            loginReady={loginReady}
+            signingIn={signingIn}
+            onLogin={login}
+          />
+        )}
+      </>
+    );
+  }
 
   return <main className={`app-shell ${!library && showWorkspace ? "has-workspace" : ""} ${library ? "view-library" : ""} mobile-${mobileTab}`}>
-    <aside className="history-rail" aria-label="会话导航">
-      <Brand />
-      <Button variant="outline" className="new-chat" disabled={controlsBusy} onClick={() => void newConversation()}><Plus size={18} /> 新对话</Button>
+    <aside className="history-rail" aria-label={t("chat.navAria")}>
+      <Button
+        type="button"
+        variant="custom"
+        className="brand-button"
+        tooltip={t("chat.backLanding")}
+        aria-label={t("chat.brandBackLandingAria")}
+        onClick={openLanding}
+      >
+        <Brand />
+      </Button>
+      <Button variant="outline" className="new-chat" disabled={controlsBusy} onClick={() => void newConversation()}><Plus size={18} /> {t("chat.newChat")}</Button>
       {libraryEnabled && (
-        <Button ref={libraryOpener} className="library-nav" aria-current={library ? "page" : undefined} onClick={() => toggleLibrary(!library)}><FolderOpen size={17} /> 资料库</Button>
+        <Button ref={libraryOpener} className="library-nav" aria-current={library ? "page" : undefined} onClick={() => toggleLibrary(!library)}><FolderOpen size={17} /> {t("chat.library")}</Button>
       )}
       {ragEnabled && (
-        <Button className="library-nav" onClick={() => setKnowledgeOpen(true)}><BookOpen size={17} /> 知识库</Button>
+        <Button className="library-nav" onClick={() => setKnowledgeOpen(true)}><BookOpen size={17} /> {t("chat.knowledge")}</Button>
       )}
       {skillsEnabled && (
         <Button className="library-nav" onClick={() => setSkillsOpen(true)}>
-          <Sparkles size={17} /> 技能{selectedSkills.length > 0 ? ` (${selectedSkills.length})` : ""}
+          <Sparkles size={17} /> {t("chat.skills")}{selectedSkills.length > 0 ? ` (${selectedSkills.length})` : ""}
         </Button>
       )}
       {memoryEnabled && (
         <Button className="library-nav" onClick={() => setMemoryOpen(true)}>
-          <Brain size={17} /> 长期记忆
+          <Brain size={17} /> {t("chat.memory")}
         </Button>
       )}
-      <h2 className="history-heading">最近对话</h2>
-      <nav className="history-list" aria-label="最近对话">{conversationButtons}</nav>
+      <h2 className="history-heading">{t("chat.recentChats")}</h2>
+      <nav className="history-list" aria-label={t("chat.recentChats")}>{conversationButtons}</nav>
       <div className="rail-footer">
-        <Button variant="custom" className="account-chip" onClick={event => openSheet("points", event.currentTarget)} title={account.email} aria-label="账户与积分">
+        <Button variant="custom" className="account-chip" onClick={event => openSheet("points", event.currentTarget)} title={account.email} aria-label={t("chat.accountAndPoints")}>
           <Avatar className="account-avatar" aria-hidden="true"><AvatarFallback>{account.email[0]?.toUpperCase()}</AvatarFallback></Avatar>
           <span className="account-email">{account.email}</span><ChevronDown size={15} aria-hidden="true" />
         </Button>
+        <LanguageSwitcher compact className="shrink-0 px-2" />
         <ThemeToggle />
       </div>
     </aside>
@@ -688,18 +799,21 @@ export function ChatApp() {
     {memoryEnabled && <MemoryDialog open={memoryOpen} onOpenChange={setMemoryOpen} />}
     <section className={`chat-panel${empty && !error && !sending ? " is-empty" : ""}`}>
       <header className="topbar">
-        <Button className="mobile-history-toggle" tooltip="最近对话" aria-label="最近对话" onClick={event => openSheet("history", event.currentTarget)}><Menu size={19} /></Button>
+        <Button className="mobile-history-toggle" tooltip={t("chat.backLanding")} aria-label={t("chat.backLanding")} onClick={openLanding}>
+          <Image src={brandMark} alt="" width={22} height={22} />
+        </Button>
+        <Button className="mobile-history-toggle" tooltip={t("chat.recentChats")} aria-label={t("chat.recentChats")} onClick={event => openSheet("history", event.currentTarget)}><Menu size={19} /></Button>
         {libraryEnabled && (
-          <Button id="mobile-library-opener" className="mobile-history-toggle" tooltip="资料库" aria-label="资料库" onClick={() => toggleLibrary(true)}><FolderOpen size={18} /></Button>
+          <Button id="mobile-library-opener" className="mobile-history-toggle" tooltip={t("chat.library")} aria-label={t("chat.library")} onClick={() => toggleLibrary(true)}><FolderOpen size={18} /></Button>
         )}
         <div className="topbar-path">
-          <span className="topbar-root"><LayoutGrid size={16} aria-hidden="true" /> 创作工作台</span>
+          <span className="topbar-root"><LayoutGrid size={16} aria-hidden="true" /> {t("chat.studioRoot")}</span>
           <ChevronRight className="topbar-divider" size={14} aria-hidden="true" />
-          <span className="topbar-title" title={detail?.title}>{detail?.title ?? "新对话"}</span>
+          <span className="topbar-title" title={detail?.id ? detail.title : t("chat.newChat")}>{detail?.id ? detail.title : t("chat.newChat")}</span>
         </div>
-        <Button variant="custom" className="points" onClick={event => openSheet("points", event.currentTarget)}><Coins size={15} aria-hidden="true" /> {points?.balance ?? 0} 积分</Button>
+        <Button variant="custom" className="points" onClick={event => openSheet("points", event.currentTarget)}><Coins size={15} aria-hidden="true" /> {t("chat.pointsBadge", { count: points?.balance ?? 0 })}</Button>
         {selectedArtifact && <Button variant="outline" className="work-toggle"
-          onClick={event => openArtifact(selectedArtifact, event.currentTarget)}><PanelRightOpen size={16} /> 成果<span className="artifact-count" aria-hidden="true">{detail?.artifacts.length}</span></Button>}
+          onClick={event => openArtifact(selectedArtifact, event.currentTarget)}><PanelRightOpen size={16} /> {t("chat.artifacts")}<span className="artifact-count" aria-hidden="true">{detail?.artifacts.length}</span></Button>}
       </header>
       <div className="conversation-scroll" ref={chatScroll} hidden={empty && !error && !sending}><div className="conversation-content">
         <MessageList
@@ -742,18 +856,18 @@ export function ChatApp() {
       </div></div>
       <footer className="composer-area">
         {empty && !error && !sending && <div className="welcome">
-          <h1>{SITE_CONFIG.welcomeTitle}</h1><p>{SITE_CONFIG.welcomeSubtitle}</p>
+          <h1>{t("chat.emptyTitle")}</h1><p>{t("chat.emptySubtitle")}</p>
         </div>}
-        {quote && <div className="target-chip quote-chip"><Quote size={15} aria-hidden="true" /><span>引用回答：{quote.preview}</span>
-          <Button variant="custom" aria-label="取消引用" tooltip="取消引用" onClick={() => { setQuote(undefined); focusComposer(); }}><X size={15} /></Button>
+        {quote && <div className="target-chip quote-chip"><Quote size={15} aria-hidden="true" /><span>{t("chat.quotePrefix", { preview: quote.preview })}</span>
+          <Button variant="custom" aria-label={t("chat.clearQuote")} tooltip={t("chat.clearQuote")} onClick={() => { setQuote(undefined); focusComposer(); }}><X size={15} /></Button>
         </div>}
         {target && (
           <div className="target-chip">
             {target.field === "image" && target.item_id && (
               <button
                 type="button"
-                aria-label={`预览${targetLabel}大图`}
-                title="点击查看大图"
+                aria-label={t("chat.previewTargetImage", { label: targetLabel })}
+                title={t("chat.clickToZoom")}
                 onClick={() => setPreviewLightbox({
                   images: [{
                     id: target.item_id!,
@@ -772,8 +886,8 @@ export function ChatApp() {
                 />
               </button>
             )}
-            <span>{target.field === "angle" ? "参考角度" : "正在修改"}：{targetLabel}{staleTarget && "（成果已更新，请重新选择或取消选中后发送）"}</span>
-            <Button variant="custom" tooltip="取消选中成果" aria-label="取消选中成果" onClick={() => { setTarget(undefined); setTargetLabel(""); }}><X size={15} /></Button>
+            <span>{target.field === "angle" ? t("chat.targetAngle") : t("chat.targetEditing")}: {targetLabel}{staleTarget && t("chat.staleTargetNotice")}</span>
+            <Button variant="custom" tooltip={t("chat.clearTarget")} aria-label={t("chat.clearTarget")} onClick={() => { setTarget(undefined); setTargetLabel(""); }}><X size={15} /></Button>
           </div>
         )}
         {previewLightbox && (
@@ -792,7 +906,7 @@ export function ChatApp() {
                 {skill.name}
                 <button
                   type="button"
-                  aria-label={`移除技能 ${skill.name}`}
+                  aria-label={t("chat.removeSkillAria", { name: skill.name })}
                   className="ml-0.5 text-muted hover:text-ink"
                   onClick={() => setSelectedSkills(cur => cur.filter(s => s.id !== skill.id))}
                 >
@@ -826,14 +940,17 @@ export function ChatApp() {
           onSubmit={text => void submit(undefined, text)}
         />
         {empty && !error && !sending && <section className="starter-section" aria-labelledby="starter-title">
-          <h2 id="starter-title">创作快捷入口</h2>
-          <div className="starter-actions">{examples.map(({ kind, label, description, Icon, art, text }) => <Button variant="custom" className="starter-card" type="button" key={kind} aria-label={label} onClick={() => { composerRef.current?.setDraft(text); focusComposer(); }}>
-            <span className="starter-art">
-              <Image src={art} alt="" fill sizes="(max-width: 500px) 70px, (max-width: 833px) 31vw, 252px" placeholder="blur" />
-            </span>
-            <span className="starter-copy"><strong><Icon size={15} aria-hidden="true" /> {label}</strong><small>{description}</small></span>
-            <ArrowRight className="starter-arrow" size={16} aria-hidden="true" />
-          </Button>)}</div>
+          <h2 id="starter-title">{t("chat.starterTitle")}</h2>
+          <div className="starter-actions">{landingContent[locale].starterShortcuts.map(({ kind, label, description, text }) => {
+            const { Icon, art } = STARTER_META[kind];
+            return <Button variant="custom" className="starter-card" type="button" key={kind} aria-label={label} onClick={() => { composerRef.current?.setDraft(text); focusComposer(); }}>
+              <span className="starter-art">
+                <Image src={art} alt="" fill sizes="(max-width: 500px) 70px, (max-width: 833px) 31vw, 252px" placeholder="blur" />
+              </span>
+              <span className="starter-copy"><strong><Icon size={15} aria-hidden="true" /> {label}</strong><small>{description}</small></span>
+              <ArrowRight className="starter-arrow" size={16} aria-hidden="true" />
+            </Button>;
+          })}</div>
         </section>}
       </footer>
     </section>

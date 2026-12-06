@@ -3,18 +3,12 @@
 import { api, getErrorMessage, json, type AgentSkill, type AgentSkillFile } from "@zomeli/api";
 import { ArrowLeft, Check, Download, FileCode2, FolderArchive, Pencil, Plus, Sparkles, Trash2, Upload, Wand2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useI18n } from "./locale";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Alert } from "./ui/feedback";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
-
-const scopeLabel: Record<AgentSkill["scope"], string> = {
-  builtin: "官方内置",
-  global: "平台共享",
-  restricted: "专属授权",
-  personal: "我的技能",
-};
 
 type Mode = "list" | "generate" | "edit" | "files";
 
@@ -31,6 +25,14 @@ export function SkillsDialog({
   onToggleSelect: (skill: AgentSkill) => void;
   onSkillsLoaded?: (skills: AgentSkill[]) => void;
 }) {
+  const { t } = useI18n();
+  const scopeLabel: Record<AgentSkill["scope"], string> = {
+    builtin: t("skills.scopeBuiltin"),
+    global: t("skills.scopeGlobal"),
+    restricted: t("skills.scopeRestricted"),
+    personal: t("skills.scopePersonal"),
+  };
+
   const [skills, setSkills] = useState<AgentSkill[]>([]);
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -38,7 +40,7 @@ export function SkillsDialog({
   const [mode, setMode] = useState<Mode>("list");
   const [editing, setEditing] = useState<AgentSkill | "new" | null>(null);
   const [name, setName] = useState("");
-  const [category, setCategory] = useState("通用");
+  const [category, setCategory] = useState(t("skills.defaultCategory"));
   const [description, setDescription] = useState("");
   const [content, setContent] = useState("");
   const [saving, setSaving] = useState(false);
@@ -60,11 +62,11 @@ export function SkillsDialog({
       setSkills(list);
       onSkillsLoaded?.(list);
     } catch (cause) {
-      setError(getErrorMessage(cause, "加载技能列表失败"));
+      setError(getErrorMessage(cause, t("skills.loadFailed")));
     } finally {
       setLoading(false);
     }
-  }, [onSkillsLoaded]);
+  }, [onSkillsLoaded, t]);
 
   useEffect(() => {
     if (open) {
@@ -78,7 +80,7 @@ export function SkillsDialog({
   function startCreate() {
     setEditing("new");
     setName("");
-    setCategory("通用");
+    setCategory(t("skills.defaultCategory"));
     setDescription("");
     setContent("");
     setError("");
@@ -105,7 +107,7 @@ export function SkillsDialog({
       await api<AgentSkill>("/skills/import", { method: "POST", body: form, timeoutMs: 60_000 });
       await load();
     } catch (cause) {
-      setError(getErrorMessage(cause, "导入技能失败"));
+      setError(getErrorMessage(cause, t("skills.importFailed")));
     } finally {
       setImporting(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -124,13 +126,13 @@ export function SkillsDialog({
       );
       setEditing("new");
       setName(draft.name);
-      setCategory(draft.category || "通用");
+      setCategory(draft.category || t("skills.defaultCategory"));
       setDescription(draft.description || "");
       setContent(draft.content);
       setGenPrompt("");
       setMode("edit");
     } catch (cause) {
-      setError(getErrorMessage(cause, "AI 生成技能失败"));
+      setError(getErrorMessage(cause, t("skills.generateFailed")));
     } finally {
       setGenerating(false);
     }
@@ -145,7 +147,7 @@ export function SkillsDialog({
     try {
       setInspectFiles(await api<AgentSkillFile[]>(`/skills/${skill.id}/files`));
     } catch (cause) {
-      setError(getErrorMessage(cause, "读取技能包文件失败"));
+      setError(getErrorMessage(cause, t("skills.loadFilesFailed")));
     } finally {
       setInspectLoading(false);
     }
@@ -159,7 +161,7 @@ export function SkillsDialog({
     try {
       const payload = {
         name: name.trim(),
-        category: category.trim() || "通用",
+        category: category.trim() || t("skills.defaultCategory"),
         description: description.trim(),
         content: content.trim(),
       };
@@ -172,7 +174,7 @@ export function SkillsDialog({
       setMode("list");
       await load();
     } catch (cause) {
-      setError(getErrorMessage(cause, "保存技能失败"));
+      setError(getErrorMessage(cause, t("skills.saveFailed")));
     } finally {
       setSaving(false);
     }
@@ -185,7 +187,7 @@ export function SkillsDialog({
       if (selectedIds.includes(skill.id)) onToggleSelect(skill);
       await load();
     } catch (cause) {
-      setError(getErrorMessage(cause, "删除技能失败"));
+      setError(getErrorMessage(cause, t("skills.deleteFailed")));
     }
   }
 
@@ -201,14 +203,20 @@ export function SkillsDialog({
                 </Button>
                 <div className="min-w-0">
                   <DialogTitle className="truncate text-[16px] font-semibold tracking-tight text-ink">
-                    {mode === "generate" ? "AI 一句话生成技能" : mode === "files" ? `${inspectSkill?.name ?? "技能包"} · 文件内容` : editing === "new" ? "确认并保存技能" : "编辑技能"}
+                    {mode === "generate"
+                      ? t("skills.titleGenerate")
+                      : mode === "files"
+                        ? t("skills.titleFiles", { name: inspectSkill?.name ?? "Skill" })
+                        : editing === "new"
+                          ? t("skills.titleNew")
+                          : t("skills.titleEdit")}
                   </DialogTitle>
                   <DialogDescription className="mt-0.5 text-xs text-muted">
                     {mode === "generate"
-                      ? "用大白话描述你的要求，或直接粘贴一段方法论/SOP，AI 会自动整理成标准技能。"
+                      ? t("skills.descGenerate")
                       : mode === "files"
-                        ? "Agent 激活技能后，会按需读取这些附属参考文件。"
-                        : "可微调名称、分类与规范内容，保存后即可在对话中启用。"}
+                        ? t("skills.descFiles")
+                        : t("skills.descEdit")}
                   </DialogDescription>
                 </div>
               </div>
@@ -216,16 +224,16 @@ export function SkillsDialog({
               <>
                 <DialogTitle className="flex items-center gap-2 text-[16px] font-semibold tracking-tight text-ink">
                   <Sparkles size={18} className="shrink-0 text-muted" />
-                  <span>Skill 技能包</span>
+                  <span>{t("skills.titleMain")}</span>
                 </DialogTitle>
                 <DialogDescription className="mt-1 text-[13px] text-muted">
-                  支持导入 `.md` / `.zip` 技能包或用 AI 一句话总结生成；勾选后会作为本轮执行规范注入对话（最多 5 个）。
+                  {t("skills.descMain")}
                 </DialogDescription>
               </>
             )}
           </div>
           <DialogClose asChild>
-            <Button variant="ghost" className="shrink-0" aria-label="关闭">
+            <Button variant="ghost" className="shrink-0" aria-label={t("common.close")}>
               <X size={16} />
             </Button>
           </DialogClose>
@@ -245,21 +253,21 @@ export function SkillsDialog({
                   onChange={e => void handleImport(e.target.files?.[0])}
                 />
                 <Button variant="primary" disabled={importing} onClick={() => fileInputRef.current?.click()}>
-                  <Upload size={15} /> {importing ? "导入中…" : "导入 .md / .zip 技能包"}
+                  <Upload size={15} /> {importing ? t("skills.importing") : t("skills.importBtn")}
                 </Button>
                 <Button variant="outline" onClick={() => { setError(""); setMode("generate"); }}>
-                  <Wand2 size={15} /> AI 总结生成
+                  <Wand2 size={15} /> {t("skills.aiGenerateBtn")}
                 </Button>
                 <Button variant="ghost" onClick={startCreate}>
-                  <Plus size={15} /> 手动新建
+                  <Plus size={15} /> {t("skills.manualCreateBtn")}
                 </Button>
               </div>
 
               <div className="space-y-2.5">
-                {loading && <div className="py-12 text-center text-xs text-muted">正在加载技能…</div>}
+                {loading && <div className="py-12 text-center text-xs text-muted">{t("skills.loading")}</div>}
                 {!loading && skills.length === 0 && (
                   <div className="rounded-xl border border-dashed border-line py-10 text-center text-xs text-muted">
-                    暂无技能。你可以直接导入 `.md` / `.zip` 技能包，或点击「AI 总结生成」用一句话创建。
+                    {t("skills.empty")}
                   </div>
                 )}
                 {skills.map(skill => {
@@ -283,7 +291,7 @@ export function SkillsDialog({
                                 onClick={() => void openFiles(skill)}
                                 className="inline-flex items-center gap-1 rounded-md border border-line-soft bg-surface px-1.5 py-0.5 text-[11px] text-muted hover:text-ink"
                               >
-                                <FolderArchive size={11} /> 含 {fileCount} 个参考文件
+                                <FolderArchive size={11} /> {t("skills.refFilesBadge", { count: fileCount })}
                               </button>
                             )}
                           </div>
@@ -296,23 +304,23 @@ export function SkillsDialog({
                             disabled={disabledSelect || !skill.enabled}
                             onClick={() => onToggleSelect(skill)}
                           >
-                            {active ? <><Check size={14} /> 已启用</> : "启用"}
+                            {active ? <><Check size={14} /> {t("skills.selected")}</> : t("skills.enable")}
                           </Button>
                           <a
                             href={`/api/skills/${skill.id}/export`}
                             download
-                            title="导出技能包"
-                            aria-label={`导出 ${skill.name}`}
+                            title={t("skills.exportTitle")}
+                            aria-label={t("skills.exportAria", { name: skill.name })}
                             className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-elevated hover:text-ink"
                           >
                             <Download size={14} />
                           </a>
                           {!skill.readonly && (
                             <>
-                              <Button type="button" variant="ghost" aria-label={`编辑 ${skill.name}`} onClick={() => startEdit(skill)}>
+                              <Button type="button" variant="ghost" aria-label={t("skills.editAria", { name: skill.name })} onClick={() => startEdit(skill)}>
                                 <Pencil size={14} />
                               </Button>
-                              <Button type="button" variant="ghost" aria-label={`删除 ${skill.name}`} onClick={() => void removeSkill(skill)}>
+                              <Button type="button" variant="ghost" aria-label={t("skills.deleteAria", { name: skill.name })} onClick={() => void removeSkill(skill)}>
                                 <Trash2 size={14} />
                               </Button>
                             </>
@@ -329,20 +337,20 @@ export function SkillsDialog({
           {mode === "generate" && (
             <form className="space-y-3" onSubmit={handleGenerate}>
               <label className="block space-y-1.5 text-xs font-medium text-muted">
-                <span className="block">描述你想沉淀的方法、习惯或粘贴一段参考文档</span>
+                <span className="block">{t("skills.generateLabel")}</span>
                 <Textarea
                   rows={7}
                   value={genPrompt}
                   onChange={e => setGenPrompt(e.target.value)}
                   maxLength={6000}
                   required
-                  placeholder="例如：每次帮我写项目周报时，先列 3 条核心进展，再列风险与需要协调的事项，最后给下周计划，语气简洁不废话…"
+                  placeholder={t("skills.generatePlaceholder")}
                 />
               </label>
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="ghost" disabled={generating} onClick={() => setMode("list")}>取消</Button>
+                <Button type="button" variant="ghost" disabled={generating} onClick={() => setMode("list")}>{t("common.cancel")}</Button>
                 <Button type="submit" variant="primary" disabled={generating || !genPrompt.trim()}>
-                  <Wand2 size={15} /> {generating ? "正在总结生成…" : "生成技能草稿"}
+                  <Wand2 size={15} /> {generating ? t("skills.generating") : t("skills.generateDraftBtn")}
                 </Button>
               </div>
             </form>
@@ -352,25 +360,25 @@ export function SkillsDialog({
             <form className="space-y-3" onSubmit={saveSkill}>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="space-y-1.5 text-xs font-medium text-muted">
-                  <span className="block">技能名称</span>
-                  <Input value={name} onChange={e => setName(e.target.value)} maxLength={80} required placeholder="例如：结构化周报规范" />
+                  <span className="block">{t("skills.nameLabel")}</span>
+                  <Input value={name} onChange={e => setName(e.target.value)} maxLength={80} required placeholder={t("skills.namePlaceholder")} />
                 </label>
                 <label className="space-y-1.5 text-xs font-medium text-muted">
-                  <span className="block">分类</span>
-                  <Input value={category} onChange={e => setCategory(e.target.value)} maxLength={40} placeholder="例如：通用 / 分析 / 写作" />
+                  <span className="block">{t("skills.categoryLabel")}</span>
+                  <Input value={category} onChange={e => setCategory(e.target.value)} maxLength={40} placeholder={t("skills.categoryPlaceholder")} />
                 </label>
               </div>
               <label className="block space-y-1.5 text-xs font-medium text-muted">
-                <span className="block">一句话简介</span>
-                <Input value={description} onChange={e => setDescription(e.target.value)} maxLength={300} placeholder="简述该技能适用的任务场景" />
+                <span className="block">{t("skills.briefLabel")}</span>
+                <Input value={description} onChange={e => setDescription(e.target.value)} maxLength={300} placeholder={t("skills.briefPlaceholder")} />
               </label>
               <label className="block space-y-1.5 text-xs font-medium text-muted">
-                <span className="block">技能指令（Markdown）</span>
-                <Textarea rows={8} value={content} onChange={e => setContent(e.target.value)} maxLength={20000} required placeholder="写清执行步骤、约束条件或输出格式要求…" />
+                <span className="block">{t("skills.contentLabel")}</span>
+                <Textarea rows={8} value={content} onChange={e => setContent(e.target.value)} maxLength={20000} required placeholder={t("skills.contentPlaceholder")} />
               </label>
               <div className="flex justify-end gap-2 pt-1">
-                <Button type="button" variant="ghost" disabled={saving} onClick={() => { setMode("list"); setEditing(null); }}>取消</Button>
-                <Button type="submit" variant="primary" disabled={saving}>{saving ? "保存中…" : "保存技能"}</Button>
+                <Button type="button" variant="ghost" disabled={saving} onClick={() => { setMode("list"); setEditing(null); }}>{t("common.cancel")}</Button>
+                <Button type="submit" variant="primary" disabled={saving}>{saving ? t("common.saving") : t("skills.saveSkillBtn")}</Button>
               </div>
             </form>
           )}
@@ -379,13 +387,13 @@ export function SkillsDialog({
             <div className="space-y-3">
               <div className="rounded-xl border border-line-soft bg-elevated/30 p-3.5 text-xs">
                 <div className="mb-1.5 flex items-center gap-1.5 font-medium text-ink">
-                  <FileCode2 size={14} className="text-muted" /> SKILL.md（主规范）
+                  <FileCode2 size={14} className="text-muted" /> {t("skills.mainSpecFile")}
                 </div>
                 <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-text">
                   {inspectSkill.content}
                 </pre>
               </div>
-              {inspectLoading && <div className="py-6 text-center text-xs text-muted">正在加载附属文件…</div>}
+              {inspectLoading && <div className="py-6 text-center text-xs text-muted">{t("skills.loadingFiles")}</div>}
               {!inspectLoading && inspectFiles.map(file => (
                 <div key={file.id} className="rounded-xl border border-line-soft bg-elevated/20 p-3.5 text-xs">
                   <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
@@ -403,13 +411,13 @@ export function SkillsDialog({
 
         {selectedIds.length > 0 && mode === "list" && (
           <div className="flex items-center justify-between border-t border-line-soft px-6 py-3 text-xs text-muted">
-            <span>当前已启用 {selectedIds.length} / 5 个技能</span>
+            <span>{t("skills.selectedCount", { count: selectedIds.length })}</span>
             <button
               type="button"
               className="inline-flex items-center gap-1 hover:text-ink"
               onClick={() => skills.filter(s => selectedIds.includes(s.id)).forEach(onToggleSelect)}
             >
-              <X size={13} /> 清空选择
+              <X size={13} /> {t("skills.clearSelected")}
             </button>
           </div>
         )}

@@ -1,10 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { submitCreatorLoginModal } from "./helpers";
 
 test("composer focus changes the existing border without adding a second ring", async ({ page }) => {
   await page.goto("/");
-  await page.getByLabel("邮箱").fill("library@example.test");
-  await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  await submitCreatorLoginModal(page, "library@example.test", "fixture-password");
   const input = page.getByRole("textbox", { name: "给 Zomeli 发送消息" });
   await expect(input).toBeEditable();
   const frame = page.locator("form.composer");

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from .agent_tools import ToolCallItem, ToolTurnResult
 from .editing import visible_length, wants_shorter_title
+from .i18n import language_instruction
 from .materials import current_user_materials
 from .observability import current_tracer
 from .prompts import (
@@ -212,9 +213,10 @@ class Model:
         earlier_facts = current_user_materials(facts_from_user)
         turn_facts = current_user_materials([*facts_from_user, context["text"]])
         quote = {"quoted_answer": context["quoted_answer"]} if context.get("quoted_answer") else {}
+        lang_hint = language_instruction("en" if context.get("locale") == "en" else "zh")
         if research:
             return await self.suggest(
-                self.prompt("research"),
+                self.prompt("research") + lang_hint,
                 {
                     "text": context["text"],
                     "materials": context["materials"],
@@ -225,12 +227,12 @@ class Model:
                 evidence={"facts_from_user": turn_facts, "materials": context["materials"]},
                 output=ResearchSynthesis,
             )
-        instructions = self.prompt("chat")
+        instructions = self.prompt("chat") + lang_hint
         target = context.get("target") or {}
         images = context.get("images", ())
         if target.get("field") == "image":
-            return await self.request(self.prompt("cover"), {"text": context["text"]})
-        payload = {key: value for key, value in context.items() if key not in {"facts_from_user", "images", "text"}}
+            return await self.request(self.prompt("cover") + lang_hint, {"text": context["text"]})
+        payload = {key: value for key, value in context.items() if key not in {"facts_from_user", "images", "text", "locale"}}
         payload["facts_from_user"] = earlier_facts
         payload["text"] = context["text"]
         title_limit = None

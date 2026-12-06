@@ -2,7 +2,7 @@
 
 基于 **FastAPI + SQLAlchemy 2 + Alembic + PostgreSQL 17 + Next.js 16 (Turbopack) + shadcn/ui + Ant Design 6** 构建的生产级全栈 Agent 脚手架。
 
-核心特性：**双端分离（用户工作台 + 运维管理后台）、异步执行队列 + SSE 断线恢复、多供应商路由与测速、执行级可观测与成本估算、积分与套餐账本，以及 9 个可插拔通用 Agent 能力模块**。
+核心特性：**双端分离（官网落地页 + 用户工作台 + 运维管理后台）、独立登录路由、全栈中英文国际化（`/zh` & `/en` + `Accept-Language`）、异步执行队列 + SSE 断线恢复、多供应商路由与测速、执行级可观测与成本估算、积分与套餐账本，以及 9 个可插拔通用 Agent 能力模块**。
 
 ---
 
@@ -52,19 +52,32 @@ pnpm dev:admin
 
 ---
 
-## 三、一处换皮 & 扩展新业务
+## 三、官网落地页、独立登录与全栈中英国际化
 
-1. **品牌换皮**：直接修改 `frontend/packages/api/site.config.ts`（品牌名、欢迎语、开场示例卡片）与 `backend/.env` 中的 `APP_NAME`。
-2. **新增一个自定义模块 / 工具（5 分钟）**：
+- **未登录官网落地页 & 独立登录路由**：
+  - 未登录访问 `/`（自动跳转 `/zh` 或 `/en`）展示完整的产品落地页（Hero 快捷试玩输入框、多形态真实产出 Showcase、能力矩阵、工作流说明与 CTA），支持点击示例 prompt 自动携带至登录后直接进入工作台开聊。
+  - 独立登录页 `/[locale]/login`（含 `/login` 兼容跳转），已登录态自动进入对话工作台；未登录在落地页触发登录也可通过弹窗或独立路由无缝衔接。
+- **全栈中英文国际化（i18n）**：
+  - **前端双语路由与文案包**：独立工作区包 `frontend/packages/i18n/`（`@zomeli/i18n`），包含 `config.ts`（品牌名 `BRAND_NAME`、语言解析与路径工具）、`locales/web.ts` 与 `locales/landing.ts`。
+  - **路由策略**：Next.js `proxy.ts` 自动将 `/` 与 `/login` 按 `NEXT_PUBLIC_DEFAULT_LOCALE`（支持 `zh` 国内默认、`en` 海外默认、`auto` 跟随浏览器 `Accept-Language`）重定向至 `/zh/*` 或 `/en/*`，页面内置语言切换器并持久化至 Cookie。
+  - **后端 `Accept-Language` 适配**：`backend/zomeli/i18n.py` 自动识别请求头 `Accept-Language` 与 Cookie，本地化 HTTP 错误提示、SSE 实时执行进度文案、默认新对话标题、快捷追问建议，并向模型注入回复语言偏好指令。
+
+---
+
+## 四、一处换皮 & 扩展新业务
+
+1. **品牌换皮**：运行 `python3 scripts/init_project.py --name "My Agent" --default-locale auto`，或直接修改 `frontend/packages/i18n/config.ts`（`BRAND_NAME`）、`frontend/packages/api/site.config.ts` 与 `backend/.env` 中的 `APP_NAME`。
+2. **自定义落地页与多语言文案**：直接编辑 `frontend/packages/i18n/locales/landing.ts` 与 `frontend/packages/i18n/locales/web.ts`。
+3. **新增一个自定义模块 / 工具（5 分钟）**：
    - 在 `backend/zomeli/modules/<your_module>/module.py` 继承 `AgentModule`：
      - `register_routes(ctx)`：挂载你的业务路由
      - `register_tools(registry, ctx)`：向 `ToolRegistry` 注册你的 `ToolDef`（支持 Pydantic 或 JSON Schema，设置 `requires_approval=True` 即可自动接入 HITL 人工确认）
    - 在 `backend/zomeli/main.py` 调用 `module_registry.register(YourModule())`。
-3. **生产部署**：参考 `deploy/docker-compose.prod.yaml` 与 `deploy/nginx.conf`（已内置 SSE 关闭缓冲与长超时配置）。
+4. **生产部署**：参考 `deploy/docker-compose.prod.yaml` 与 `deploy/nginx.conf`（已内置 SSE 关闭缓冲与长超时配置）。
 
 ---
 
-## 四、测试与构建验收
+## 五、测试与构建验收
 
 ```sh
 # 后端代码检查与全量测试

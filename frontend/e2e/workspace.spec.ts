@@ -1,10 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
+import { submitCreatorLoginModal } from "./helpers";
 
 async function login(page: Page, name: string, url = "/") {
   await page.goto(url);
-  await page.getByLabel("邮箱").fill(`${name}@example.test`);
-  await page.getByLabel("密码", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: /^登\s*录$/ }).click();
+  if (name === "admin") {
+    await page.getByLabel("邮箱").fill(`${name}@example.test`);
+    await page.getByLabel("密码", { exact: true }).fill("fixture-password");
+    await page.getByRole("button", { name: /^登\s*录$/ }).click();
+    return;
+  }
+  await submitCreatorLoginModal(page, `${name}@example.test`, "fixture-password");
 }
 
 async function send(page: Page, text?: string) {

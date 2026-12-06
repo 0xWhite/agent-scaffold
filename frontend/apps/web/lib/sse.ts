@@ -1,4 +1,4 @@
-import { ApiError } from "@zomeli/api";
+import { ApiError, getApiLocale } from "@zomeli/api";
 
 export type EventFrame = { id?: number; event: string; data: string };
 
@@ -49,14 +49,20 @@ export async function streamEvents(
   onConnect: () => void,
   onEvent: (event: EventFrame) => void,
 ): Promise<void> {
+  const locale = getApiLocale();
   const response = await fetch(url, {
     credentials: "same-origin",
     cache: "no-store",
-    headers: { "Last-Event-ID": String(after) },
+    headers: {
+      "Last-Event-ID": String(after),
+      "Accept-Language": locale === "en" ? "en" : "zh-CN",
+    },
     signal,
   });
   if (!response.ok || !response.body) {
-    throw new ApiError(response.status === 401 ? "登录状态已过期" : "连接任务失败，请重试", response.status);
+    const expired = locale === "en" ? "Session expired. Please sign in again." : "登录状态已过期";
+    const failed = locale === "en" ? "Failed to connect to task stream. Please retry." : "连接任务失败，请重试";
+    throw new ApiError(response.status === 401 ? expired : failed, response.status);
   }
   onConnect();
   const reader = response.body.getReader();

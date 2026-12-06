@@ -1,8 +1,11 @@
-import { Button } from "./ui/button";
-import { ImageLightbox, type LightboxImage } from "./image-lightbox";
-import { ARTIFACT_LABELS, type Artifact } from "@zomeli/api";
+"use client";
+
+import { artifactLabel, type Artifact } from "@zomeli/api";
 import { ArrowUpRight, Check, Copy, Download, FileText, ImageIcon, Images, Maximize2, Search, Video } from "lucide-react";
 import { memo, useState } from "react";
+import { ImageLightbox, type LightboxImage } from "./image-lightbox";
+import { useI18n } from "./locale";
+import { Button } from "./ui/button";
 
 const icons = {
   draft: FileText,
@@ -22,9 +25,10 @@ export function GeneratedVideo({ id, label, hasPoster }: { id: string; label: st
 }
 
 export const ResultCard = memo(function ResultCard({ artifact, onOpen }: { artifact: Artifact; onOpen: (artifact: Artifact, opener: HTMLElement) => void }) {
+  const { locale, t } = useI18n();
   const [copied, setCopied] = useState(false);
   const [lightbox, setLightbox] = useState<{ images: LightboxImage[]; index: number } | null>(null);
-  const label = ARTIFACT_LABELS[artifact.kind];
+  const label = artifactLabel(artifact.kind, locale);
   const Icon = icons[artifact.kind];
   if (artifact.kind === "image" || artifact.kind === "video") {
     const entries = artifact.kind === "image"
@@ -38,17 +42,17 @@ export const ResultCard = memo(function ResultCard({ artifact, onOpen }: { artif
           downloadUrl: `/api/assets/${img.id}?download=true`,
         }))
       : [];
-    return <div className="generated-media" aria-label={`生成${label}结果`}>
+    return <div className="generated-media" aria-label={t("result.mediaAria", { label })}>
       {entries.map((item, idx) => <figure key={item.id}>
         {artifact.kind === "video" ? <GeneratedVideo id={item.id} label={item.label} hasPoster={item.hasPoster} /> :
-          <Button variant="custom" type="button" className="generated-image" aria-label="预览生成图片大图" onClick={() => setLightbox({ images: imageLightboxItems, index: idx })}>
+          <Button variant="custom" type="button" className="generated-image" aria-label={t("result.previewImageAria")} onClick={() => setLightbox({ images: imageLightboxItems, index: idx })}>
             <img src={`/api/assets/${item.id}?thumbnail=true`} alt={item.label} loading="lazy" decoding="async" />
           </Button>}
         <figcaption>
-          <span><Icon size={15} aria-hidden="true" />{item.label}{artifact.kind === "video" && <small>{artifact.data.video.duration} 秒</small>}</span>
-          {artifact.kind === "image" && <Button type="button" aria-label="查看大图" tooltip="查看大图" onClick={() => setLightbox({ images: imageLightboxItems, index: idx })}><Maximize2 size={15} /></Button>}
-          {artifact.kind === "video" && <Button type="button" aria-label="查看视频详情" tooltip="查看视频详情" onClick={event => onOpen(artifact, event.currentTarget)}><ArrowUpRight size={16} /></Button>}
-          <Button asChild tooltip={`下载${label}`}><a href={`/api/assets/${item.id}?download=true`} aria-label={`下载${label}`}><Download size={16} /></a></Button>
+          <span><Icon size={15} aria-hidden="true" />{item.label}{artifact.kind === "video" && <small>{t("result.seconds", { sec: artifact.data.video.duration })}</small>}</span>
+          {artifact.kind === "image" && <Button type="button" aria-label={t("result.viewLarge")} tooltip={t("result.viewLarge")} onClick={() => setLightbox({ images: imageLightboxItems, index: idx })}><Maximize2 size={15} /></Button>}
+          {artifact.kind === "video" && <Button type="button" aria-label={t("result.viewVideoDetail")} tooltip={t("result.viewVideoDetail")} onClick={event => onOpen(artifact, event.currentTarget)}><ArrowUpRight size={16} /></Button>}
+          <Button asChild tooltip={t("result.downloadLabel", { label })}><a href={`/api/assets/${item.id}?download=true`} aria-label={t("result.downloadLabel", { label })}><Download size={16} /></a></Button>
         </figcaption>
       </figure>)}
       {lightbox && (
@@ -72,11 +76,11 @@ export const ResultCard = memo(function ResultCard({ artifact, onOpen }: { artif
     : null;
   return <div className="relative mt-[10px] w-full max-w-[440px]">
     <Button variant="custom" type="button" className="result-card !mt-0" onClick={event => onOpen(artifact, event.currentTarget)}
-      aria-label={`查看${label}：${artifact.data.title}，版本 ${artifact.version}`}>
+      aria-label={t("result.openCardAria", { label, title: artifact.data.title, version: artifact.version })}>
       <span className="result-meta"><Icon size={15} aria-hidden="true" />{label}<span>V{artifact.version}</span></span>
       <strong>{artifact.data.title}</strong>
       {artifact.kind === "draft" && <span className="result-summary">{artifact.data.body}</span>}
-      {artifact.kind === "research" && <span className="result-summary">{artifact.data.sources.length ? `${artifact.data.sources.length} 条参考笔记` : "创作建议 · 0 条参考笔记"}</span>}
+      {artifact.kind === "research" && <span className="result-summary">{artifact.data.sources.length ? t("result.researchSources", { count: artifact.data.sources.length }) : t("result.researchNoSources")}</span>}
       {artifact.kind === "cover" && <span className="result-thumbnails">{artifact.data.images.map(image =>
         <img key={image.id} src={`/api/assets/${image.id}?thumbnail=true`} alt={image.label} loading="lazy" decoding="async" />)}</span>}
       <ArrowUpRight className="result-open" size={17} aria-hidden="true" />
@@ -86,10 +90,10 @@ export const ResultCard = memo(function ResultCard({ artifact, onOpen }: { artif
         type="button"
         onClick={event => { event.stopPropagation(); copyDraft(); }}
         className="absolute top-2.5 right-9 inline-flex items-center gap-1 rounded-md border border-line bg-surface/95 px-2 py-0.5 text-xs text-muted hover:border-line-strong hover:text-ink transition-colors cursor-pointer"
-        aria-label="一键复制稿件"
-        title="复制标题与正文"
+        aria-label={t("result.copyDraftAria")}
+        title={t("result.copyDraftTitle")}
       >
-        {copied ? <><Check size={12} className="text-emerald-600" />已复制</> : <><Copy size={12} />复制</>}
+        {copied ? <><Check size={12} className="text-emerald-600" />{t("common.copied")}</> : <><Copy size={12} />{t("common.copy")}</>}
       </button>
     )}
   </div>;

@@ -2,6 +2,7 @@
 
 import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 import { useEffect } from "react";
+import { useI18n } from "./locale";
 
 export type LightboxImage = {
   id: string;
@@ -21,6 +22,7 @@ export function ImageLightbox({
   onIndexChange: (nextIndex: number) => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const current = images[index];
   const total = images.length;
 
@@ -48,7 +50,7 @@ export function ImageLightbox({
       className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label={current.label || "预览大图"}
+      aria-label={current.label || t("lightbox.defaultLabel")}
       onClick={onClose}
     >
       <div
@@ -65,13 +67,13 @@ export function ImageLightbox({
               href={current.downloadUrl}
               className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs text-white transition-colors hover:bg-white/25"
             >
-              <Download size={14} aria-hidden="true" />下载原图
+              <Download size={14} aria-hidden="true" />{t("lightbox.downloadOriginal")}
             </a>
           )}
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭大图预览"
+            aria-label={t("lightbox.closeAria")}
             className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25 cursor-pointer"
           >
             <X size={18} />
@@ -82,7 +84,7 @@ export function ImageLightbox({
       {total > 1 && (
         <button
           type="button"
-          aria-label="上一张"
+          aria-label={t("lightbox.prevAria")}
           onClick={event => {
             event.stopPropagation();
             onIndexChange((index - 1 + total) % total);
@@ -95,7 +97,7 @@ export function ImageLightbox({
 
       <img
         src={current.src}
-        alt={current.label || "大图预览"}
+        alt={current.label || t("lightbox.defaultLabel")}
         onClick={event => event.stopPropagation()}
         className="max-h-[85vh] max-w-[90vw] rounded-lg object-contain shadow-2xl select-none"
       />
@@ -103,7 +105,7 @@ export function ImageLightbox({
       {total > 1 && (
         <button
           type="button"
-          aria-label="下一张"
+          aria-label={t("lightbox.nextAria")}
           onClick={event => {
             event.stopPropagation();
             onIndexChange((index + 1) % total);

@@ -141,7 +141,7 @@ def quoted_answer(db, conversation_id, execution_id):
     return quote
 
 
-def enqueue(db, conversation, user, turn, price, parent_id=None, *, local_reply=None, regenerate=None, inferred_target=False):
+def enqueue(db, conversation, user, turn, price, parent_id=None, *, local_reply=None, regenerate=None, inferred_target=False, locale="zh"):
     payload = turn.model_dump(exclude={"request_id"}, mode="json")
     if not turn.quote_execution_id:
         payload.pop("quote_execution_id", None)  # Preserve existing request fingerprints.
@@ -163,6 +163,8 @@ def enqueue(db, conversation, user, turn, price, parent_id=None, *, local_reply=
     existing = existing_run()
     if existing:
         return existing
+    if locale == "en":
+        payload["locale"] = "en"
     if inferred_target:
         payload["inferred_target"] = True
     if turn.quote_execution_id:

@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager, suppress
 from urllib.parse import urlsplit
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from PIL import Image
 from pypdf import PdfReader
 from sqlalchemy import case, desc, func, select, update
@@ -39,6 +39,7 @@ from .db import (
     database,
     now,
 )
+from .i18n import request_locale, translate_error
 from .images import CoverImages
 from .library_materials import attach_material
 from .library_thumbnails import make_thumbnail
@@ -250,6 +251,11 @@ def create_app(
     app.state.sessions = sessions
     app.state.modules = module_registry
 
+    @app.exception_handler(HTTPException)
+    async def localized_http_exception(request: Request, exc: HTTPException):
+        detail = translate_error(exc.detail, request_locale(request)) if isinstance(exc.detail, str) else exc.detail
+        return JSONResponse(status_code=exc.status_code, content={"detail": detail}, headers=exc.headers)
+
     @app.middleware("http")
     async def browser_origin(request, call_next):
         origin = request.headers.get("origin")
@@ -303,7 +309,8 @@ def create_app(
     @app.post("/api/conversations", status_code=201)
     def new_conversation(request: Request, db=scoped_db):
         user = principal(db, request)
-        row = Conversation(user_id=user.id, title="新对话")
+        default_title = "New Chat" if request_locale(request) == "en" else "新对话"
+        row = Conversation(user_id=user.id, title=default_title)
         db.add(row)
         db.commit()
         return {"id": row.id, "title": row.title}
@@ -524,7 +531,7 @@ def create_app(
         user = principal(db, request)
         submit_limiter.check(user.id)
         row = get_conversation(db, key, user.id)
-        execution = enqueue(db, row, user, turn, price, local_reply=product(db).reply(turn))
+        execution = enqueue(db, row, user, turn, price, local_reply=product(db).reply(turn), locale=request_locale(request))
         if execution.status in ACTIVE:
             wakeup.notify_worker()
         return execution_json(execution)
@@ -555,6 +562,7 @@ def create_app(
         execution = enqueue(
             db, get_conversation(db, original.conversation_id, user.id), user, turn, price, key,
             regenerate=original.payload.get("regenerate"), inferred_target=original.payload.get("inferred_target"),
+            locale=request_locale(request),
         )
         if execution.status in ACTIVE:
             wakeup.notify_worker()
@@ -574,6 +582,7 @@ def create_app(
             db, get_conversation(db, original.conversation_id, user.id), user,
             turn, price, key, local_reply=product(db).reply(turn), regenerate=replay,
             inferred_target=original.payload.get("inferred_target"),
+            locale=request_locale(request),
         )
         if execution.status in ACTIVE:
             wakeup.notify_worker()

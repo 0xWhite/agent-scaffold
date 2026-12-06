@@ -90,6 +90,9 @@ importers:
       '@zomeli/api':
         specifier: workspace:*
         version: link:../../packages/api
+      '@zomeli/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -138,6 +141,8 @@ importers:
         version: 5.9.3
 
   packages/api: {}
+
+  packages/i18n: {}
 
 packages:
 

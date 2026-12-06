@@ -4,13 +4,15 @@ import type { CitationItem, FollowupSuggestion, InteractiveUiPayload, ProcessSte
 import DOMPurify from "dompurify";
 import { ArrowUpRight, BookOpen, Brain, Check, CheckCircle2, ChevronDown, Circle, ImageIcon, LayoutTemplate, ListChecks, Loader2, MessageSquareText, Plug, Search, Sparkles, Wrench } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useI18n } from "./locale";
 
 export function ResolvedInputCard({ item }: { item: ResolvedUserInput }) {
+  const { t } = useI18n();
   const skipped = item.status === "rejected" || (item.selected.length === 0 && !item.custom_text?.trim());
   return (
     <section
       className="my-2 rounded-xl border border-line bg-elevated/55 px-3.5 py-2.5 text-xs"
-      aria-label="已确认的选择"
+      aria-label={t("cards.resolvedAria")}
     >
       <div className="flex items-start gap-2 text-ink">
         <MessageSquareText size={14} className="mt-0.5 text-muted shrink-0" aria-hidden="true" />
@@ -18,7 +20,7 @@ export function ResolvedInputCard({ item }: { item: ResolvedUserInput }) {
           {item.question && <p className="font-medium leading-snug text-ink">{item.question}</p>}
           {skipped ? (
             <span className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 text-muted">
-              已跳过选项确认
+              {t("cards.skipped")}
             </span>
           ) : (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -33,7 +35,7 @@ export function ResolvedInputCard({ item }: { item: ResolvedUserInput }) {
               ))}
               {item.custom_text?.trim() && (
                 <span className="inline-flex items-center rounded-md border border-line bg-surface px-2 py-0.5 text-ink">
-                  补充：{item.custom_text.trim()}
+                  {t("cards.customNote", { text: item.custom_text.trim() })}
                 </span>
               )}
             </div>
@@ -65,11 +67,12 @@ function StepCategoryIcon({ category }: { category?: string }) {
 }
 
 export function ProcessStepsSummary({ steps }: { steps: ProcessStepSummary[] }) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   if (!steps.length) return null;
   const totalMs = steps.reduce((acc, s) => acc + (s.elapsed_ms ?? 0), 0);
   return (
-    <section className="my-1.5 rounded-xl border border-line/80 bg-elevated/40 text-xs" aria-label="执行过程">
+    <section className="my-1.5 rounded-xl border border-line/80 bg-elevated/40 text-xs" aria-label={t("cards.processAria")}>
       <button
         type="button"
         className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-muted hover:text-ink transition-colors cursor-pointer"
@@ -78,7 +81,7 @@ export function ProcessStepsSummary({ steps }: { steps: ProcessStepSummary[] }) 
       >
         <span className="flex items-center gap-1.5">
           <CheckCircle2 size={13} className="text-emerald-600 shrink-0" aria-hidden="true" />
-          <span>已完成 · 查看执行过程（{steps.length} 步{totalMs > 0 ? ` · ${formatElapsed(totalMs)}` : ""}）</span>
+          <span>{t("cards.processSummary", { count: steps.length, elapsed: totalMs > 0 ? ` · ${formatElapsed(totalMs)}` : "" })}</span>
         </span>
         <ChevronDown size={13} className={`shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} />
       </button>
@@ -102,6 +105,7 @@ export function ProcessStepsSummary({ steps }: { steps: ProcessStepSummary[] }) 
 }
 
 export function TodoListCard({ todo, completed = false }: { todo: TodoListPayload; completed?: boolean }) {
+  const { t } = useI18n();
   const doneCount = todo.items.filter(item => item.status === "completed").length;
   const allDone = todo.items.length > 0 && doneCount === todo.items.length;
   const [expanded, setExpanded] = useState(false);
@@ -139,7 +143,7 @@ export function TodoListCard({ todo, completed = false }: { todo: TodoListPayloa
               <ListChecks size={14} className="shrink-0" />
             )}
             <span className="truncate font-medium text-ink">{todo.title}</span>
-            <span className="shrink-0 text-muted">· 已完成 {doneCount} / {todo.items.length}</span>
+            <span className="shrink-0 text-muted">{t("cards.todoCompleted", { done: doneCount, total: todo.items.length })}</span>
           </span>
           <ChevronDown size={14} className={`shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} />
         </button>
@@ -186,14 +190,15 @@ export function InteractiveHtmlCard({ card }: { card: InteractiveUiPayload }) {
 }
 
 export function CitationsBar({ citations }: { citations: CitationItem[] }) {
+  const { t } = useI18n();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   if (!citations.length) return null;
   const active = citations.find(c => c.id === selectedId) ?? null;
   return (
-    <section className="my-2 text-xs" aria-label="参考来源">
+    <section className="my-2 text-xs" aria-label={t("cards.citationsAria")}>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="inline-flex items-center gap-1 text-muted">
-          <BookOpen size={12} aria-hidden="true" />参考来源
+          <BookOpen size={12} aria-hidden="true" />{t("cards.citationsTitle")}
         </span>
         {citations.map((item, idx) => {
           const isOpen = item.id === selectedId;
@@ -219,7 +224,7 @@ export function CitationsBar({ citations }: { citations: CitationItem[] }) {
         <div className="mt-1.5 rounded-xl border border-line bg-elevated/60 p-3 text-xs text-ink">
           <div className="flex items-center justify-between gap-2 mb-1">
             <span className="font-medium truncate">{active.title}</span>
-            <span className="shrink-0 text-[11px] text-muted">{active.source || "参考资料"}</span>
+            <span className="shrink-0 text-[11px] text-muted">{active.source || t("cards.referenceFallback")}</span>
           </div>
           {active.excerpt && <p className="text-muted leading-relaxed whitespace-pre-wrap">{active.excerpt}</p>}
           {active.url && (
@@ -229,7 +234,7 @@ export function CitationsBar({ citations }: { citations: CitationItem[] }) {
               rel="noreferrer"
               className="mt-1.5 inline-flex items-center gap-0.5 text-ink underline underline-offset-2"
             >
-              查看原文 <ArrowUpRight size={12} aria-hidden="true" />
+              {t("cards.viewOriginal")} <ArrowUpRight size={12} aria-hidden="true" />
             </a>
           )}
         </div>
@@ -247,9 +252,10 @@ export function FollowupChips({
   disabled?: boolean;
   onSelect: (prompt: string) => void;
 }) {
+  const { t } = useI18n();
   if (!items.length) return null;
   return (
-    <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label="下一步建议">
+    <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label={t("cards.followupsAria")}>
       {items.map(item => (
         <button
           key={item.label}

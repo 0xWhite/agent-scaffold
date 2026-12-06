@@ -3,6 +3,7 @@
 import { api, getErrorMessage, json, type ExecutionApproval } from "@zomeli/api";
 import { Check, Coins, HelpCircle, ImageIcon, Images, ShieldAlert, Video, X } from "lucide-react";
 import { useState } from "react";
+import { useI18n } from "./locale";
 import { Button } from "./ui/button";
 import { Alert } from "./ui/feedback";
 import { Input } from "./ui/input";
@@ -15,13 +16,14 @@ function AskUserInputCard({
   approval: ExecutionApproval;
   onResolved: (decision: "approve" | "reject") => void;
 }) {
+  const { t } = useI18n();
   const args = (approval.arguments ?? {}) as {
     question?: string;
     options?: string[];
     allow_custom?: boolean;
     multi_select?: boolean;
   };
-  const question = typeof args.question === "string" ? args.question : "请选择你的偏好";
+  const question = typeof args.question === "string" ? args.question : t("approval.defaultQuestion");
   const options = Array.isArray(args.options) ? args.options.filter((v): v is string => typeof v === "string") : [];
   const allowCustom = args.allow_custom !== false;
   const multiSelect = Boolean(args.multi_select);
@@ -42,7 +44,7 @@ function AskUserInputCard({
 
   async function submitChoice(decision: "approve" | "reject") {
     if (decision === "approve" && selected.length === 0 && !customText.trim()) {
-      setError("请至少选择一个选项或填写自定义说明");
+      setError(t("approval.selectOrInputError"));
       return;
     }
     setBusy(true);
@@ -60,12 +62,12 @@ function AskUserInputCard({
                   custom_text: customText.trim(),
                 },
               }
-            : { note: "用户跳过了该问题" }),
+            : { note: t("approval.userSkipped") }),
         }),
       );
       onResolved(decision);
     } catch (cause) {
-      setError(getErrorMessage(cause, "提交选择失败"));
+      setError(getErrorMessage(cause, t("approval.submitSelectFailed")));
     } finally {
       setBusy(false);
     }
@@ -82,7 +84,7 @@ function AskUserInputCard({
       <div className="flex items-center gap-2 font-medium mb-2.5">
         <HelpCircle size={17} className="text-muted shrink-0" />
         <span>{question}</span>
-        {multiSelect && <span className="rounded bg-elevated px-1.5 py-0.5 text-[11px] text-muted">可多选</span>}
+        {multiSelect && <span className="rounded bg-elevated px-1.5 py-0.5 text-[11px] text-muted">{t("approval.multiSelect")}</span>}
       </div>
       {options.length > 0 && (
         <div className="flex flex-wrap gap-2 mb-3">
@@ -109,17 +111,17 @@ function AskUserInputCard({
             onChange={e => setCustomText(e.target.value)}
             disabled={busy}
             maxLength={500}
-            placeholder="或输入你的补充要求（可选，回车确认）…"
+            placeholder={t("approval.customPlaceholder")}
           />
         </div>
       )}
       {error && <div className="mb-2"><Alert>{error}</Alert></div>}
       <div className="flex items-center gap-2">
         <Button type="submit" variant="primary" disabled={busy}>
-          <Check size={15} /> {busy ? "提交中…" : "确认并继续"}
+          <Check size={15} /> {busy ? t("approval.submitting") : t("approval.confirmContinue")}
         </Button>
         <Button type="button" variant="outline" disabled={busy} onClick={() => void submitChoice("reject")}>
-          <X size={15} /> 跳过
+          <X size={15} /> {t("approval.skip")}
         </Button>
       </div>
     </form>
@@ -161,6 +163,14 @@ function MediaConfirmCard({
   approval: ExecutionApproval;
   onResolved: (decision: "approve" | "reject") => void;
 }) {
+  const { t } = useI18n();
+  const defaultSlideLabels = [
+    t("approval.defaultSlideCover"),
+    t("approval.defaultSlideStep1"),
+    t("approval.defaultSlideStep2"),
+    t("approval.defaultSlideStep3"),
+    t("approval.defaultSlideSummary"),
+  ];
   const raw = (approval.arguments ?? {}) as Record<string, unknown>;
   const isVideo = approval.tool_name === "generate_video";
   const isCovers = approval.tool_name === "generate_covers";
@@ -182,7 +192,7 @@ function MediaConfirmCard({
     ? raw.clips
         .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === "object"))
         .map((c, idx) => ({
-          label: typeof c.label === "string" && c.label.trim() ? c.label.trim() : `视频 ${idx + 1}`,
+          label: typeof c.label === "string" && c.label.trim() ? c.label.trim() : t("approval.videoClipN", { n: idx + 1 }),
           prompt: typeof c.prompt === "string" ? c.prompt : initialPrompt,
           video_seconds: Math.max(4, Math.min(15, Number(c.video_seconds ?? initialSeconds) || initialSeconds)),
         }))
@@ -193,7 +203,7 @@ function MediaConfirmCard({
       ? raw.slides
           .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
           .map((s, idx) => ({
-            label: typeof s.label === "string" && s.label.trim() ? s.label.trim() : (DEFAULT_SLIDE_LABELS[idx] ?? `第 ${idx + 1} 页`),
+            label: typeof s.label === "string" && s.label.trim() ? s.label.trim() : (defaultSlideLabels[idx] ?? t("approval.slidePageN", { n: idx + 1 })),
             prompt: typeof s.prompt === "string" ? s.prompt : "",
           }))
       : [];
@@ -203,7 +213,7 @@ function MediaConfirmCard({
     while (filled.length < initialCount) {
       const idx = filled.length;
       filled.push({
-        label: DEFAULT_SLIDE_LABELS[idx] ?? `第 ${idx + 1} 页`,
+        label: defaultSlideLabels[idx] ?? t("approval.slidePageN", { n: idx + 1 }),
         prompt: idx === 0 && baseSlides.length === 0 ? initialPrompt : "",
       });
     }
@@ -231,7 +241,7 @@ function MediaConfirmCard({
         while (copy.length < nextCount) {
           const idx = copy.length;
           copy.push({
-            label: DEFAULT_SLIDE_LABELS[idx] ?? `第 ${idx + 1} 页`,
+            label: defaultSlideLabels[idx] ?? t("approval.slidePageN", { n: idx + 1 }),
             prompt: "",
           });
         }
@@ -256,7 +266,7 @@ function MediaConfirmCard({
     if (decision === "approve") {
       if (isVideo) {
         if (!prompt.trim()) {
-          setError("请填写视频画面描述");
+          setError(t("approval.enterVideoPrompt"));
           return;
         }
         const nextClips = clips.map((c, idx) =>
@@ -273,22 +283,22 @@ function MediaConfirmCard({
         };
       } else if (isCovers) {
         const activeSlides = slides.slice(0, count).map((s, idx) => ({
-          label: s.label.trim() || DEFAULT_SLIDE_LABELS[idx] || `第 ${idx + 1} 页`,
+          label: s.label.trim() || defaultSlideLabels[idx] || t("approval.slidePageN", { n: idx + 1 }),
           prompt: s.prompt.trim(),
         }));
         if (mode === "series") {
           const emptyIndex = activeSlides.findIndex(s => !s.prompt);
           if (emptyIndex >= 0) {
-            setError(`请填写第 ${emptyIndex + 1} 张分镜的画面描述`);
+            setError(t("approval.enterSlidePrompt", { n: emptyIndex + 1 }));
             return;
           }
         } else if (!prompt.trim()) {
-          setError("请填写画面提示词");
+          setError(t("approval.enterPrompt"));
           return;
         }
         approvedArgs = {
           ...preservedTitle,
-          prompt: prompt.trim() || activeSlides[0]?.prompt || "连续套图",
+          prompt: prompt.trim() || activeSlides[0]?.prompt || t("approval.modeSeries"),
           mode,
           count,
           style_guide: styleGuide.trim(),
@@ -297,7 +307,7 @@ function MediaConfirmCard({
         };
       } else {
         if (!prompt.trim()) {
-          setError("请填写图片画面描述");
+          setError(t("approval.enterImagePrompt"));
           return;
         }
         approvedArgs = {
@@ -315,12 +325,12 @@ function MediaConfirmCard({
         `/executions/${approval.execution_id}/approvals/${approval.id}/resolve`,
         json("POST", {
           decision,
-          ...(approvedArgs ? { arguments: approvedArgs } : { note: "用户取消了本次生成" }),
+          ...(approvedArgs ? { arguments: approvedArgs } : { note: t("approval.userCancelledMedia") }),
         }),
       );
       onResolved(decision);
     } catch (cause) {
-      setError(getErrorMessage(cause, "提交确认失败"));
+      setError(getErrorMessage(cause, t("approval.submitConfirmFailed")));
     } finally {
       setBusy(false);
     }
@@ -328,11 +338,11 @@ function MediaConfirmCard({
 
   const title = isVideo
     ? clips.length > 1
-      ? `确认视频生成方案（共拆出 ${clips.length} 条分镜）`
-      : "确认视频生成参数"
+      ? t("approval.videoPlanTitle", { count: clips.length })
+      : t("approval.videoParamsTitle")
     : isCovers
-      ? "确认套图分镜与张数"
-      : "确认批量生图参数";
+      ? t("approval.seriesParamsTitle")
+      : t("approval.batchImageTitle");
   const Icon = isVideo ? Video : isCovers ? Images : ImageIcon;
 
   return (
@@ -345,7 +355,7 @@ function MediaConfirmCard({
         {basePoints > 0 && (
           <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">
             <Coins size={12} aria-hidden="true" />
-            预计消耗 {basePoints} 积分
+            {t("approval.estPoints", { points: basePoints })}
           </span>
         )}
       </div>
@@ -353,7 +363,7 @@ function MediaConfirmCard({
       {isVideo && clips.length > 1 && (
         <div className="space-y-1.5">
           <p className="text-xs text-muted">
-            为避免一次生成多条废片浪费积分，请先选择本次要生成的 1 条分镜（完成后可一键继续下一条）：
+            {t("approval.videoClipNotice")}
           </p>
           <div className="flex flex-wrap gap-1.5">
             {clips.map((clip, idx) => (
@@ -368,7 +378,7 @@ function MediaConfirmCard({
                     : "border-line bg-elevated/40 text-ink hover:border-line-strong"
                 }`}
               >
-                {clip.label} · {clip.video_seconds}秒
+                {t("approval.clipSec", { label: clip.label, sec: clip.video_seconds })}
               </button>
             ))}
           </div>
@@ -378,10 +388,10 @@ function MediaConfirmCard({
       {isCovers && (
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <div className="flex items-center gap-1.5">
-            <span className="text-muted">模式</span>
+            <span className="text-muted">{t("approval.mode")}</span>
             {([
-              { id: "series", label: "连续故事套图" },
-              { id: "candidates", label: "多版封面候选" },
+              { id: "series", label: t("approval.modeSeries") },
+              { id: "candidates", label: t("approval.modeCandidates") },
             ] as const).map(opt => (
               <button
                 key={opt.id}
@@ -399,7 +409,7 @@ function MediaConfirmCard({
             ))}
           </div>
           <div className="flex items-center gap-1">
-            <span className="text-muted mr-0.5">张数</span>
+            <span className="text-muted mr-0.5">{t("approval.count")}</span>
             {[1, 2, 3, 4, 5].map(n => (
               <button
                 key={n}
@@ -422,7 +432,7 @@ function MediaConfirmCard({
       {!isVideo && !isCovers && (
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <div className="flex items-center gap-1">
-            <span className="text-muted mr-0.5">张数</span>
+            <span className="text-muted mr-0.5">{t("approval.count")}</span>
             {[1, 2, 3, 4, 5].map(n => (
               <button
                 key={n}
@@ -444,7 +454,7 @@ function MediaConfirmCard({
 
       <div className="flex flex-wrap items-center gap-3 text-xs">
         <div className="flex items-center gap-1">
-          <span className="text-muted mr-0.5">画幅</span>
+          <span className="text-muted mr-0.5">{t("approval.ratio")}</span>
           {RATIOS.map(r => (
             <button
               key={r}
@@ -463,7 +473,7 @@ function MediaConfirmCard({
         </div>
         {isVideo && (
           <div className="flex items-center gap-1.5">
-            <span className="text-muted">时长</span>
+            <span className="text-muted">{t("approval.duration")}</span>
             {[5, 8, 10, 15].map(sec => (
               <button
                 key={sec}
@@ -481,7 +491,7 @@ function MediaConfirmCard({
                     : "border-line bg-elevated/40 text-ink hover:border-line-strong"
                 }`}
               >
-                {sec}秒
+                {t("approval.secSuffix", { sec })}
               </button>
             ))}
           </div>
@@ -491,22 +501,22 @@ function MediaConfirmCard({
       {isCovers && mode === "series" ? (
         <div className="space-y-2.5">
           <div>
-            <label className="block text-xs text-muted mb-1">统一视觉风格（保证整套图连贯一致）</label>
+            <label className="block text-xs text-muted mb-1">{t("approval.styleLabel")}</label>
             <Input
               value={styleGuide}
               onChange={e => setStyleGuide(e.target.value)}
               disabled={busy}
               maxLength={1000}
-              placeholder="例如：奶油暖色调实拍、清晰手写标题、统一构图风格…"
+              placeholder={t("approval.stylePlaceholder")}
             />
           </div>
           <div className="space-y-2">
-            <span className="block text-xs text-muted">每页分镜（共 {count} 张，可直接修改）</span>
+            <span className="block text-xs text-muted">{t("approval.slidesHeading", { count })}</span>
             {slides.slice(0, count).map((slide, idx) => (
               <div key={idx} className="rounded-xl border border-line bg-elevated/40 p-2.5 space-y-1.5">
                 <div className="flex items-center gap-2">
                   <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted">
-                    第 {idx + 1} 张
+                    {t("approval.slideNum", { n: idx + 1 })}
                   </span>
                   <Input
                     value={slide.label}
@@ -514,7 +524,7 @@ function MediaConfirmCard({
                     disabled={busy}
                     maxLength={24}
                     className="h-7 text-xs"
-                    placeholder="页签（如：封面 / 步骤一）"
+                    placeholder={t("approval.slideLabelPlaceholder")}
                   />
                 </div>
                 <Textarea
@@ -524,7 +534,7 @@ function MediaConfirmCard({
                   disabled={busy}
                   maxLength={1500}
                   className="text-xs"
-                  placeholder="描述这一页的画面主体、构图和文字要点…"
+                  placeholder={t("approval.slidePromptPlaceholder")}
                 />
               </div>
             ))}
@@ -532,7 +542,7 @@ function MediaConfirmCard({
         </div>
       ) : (
         <div>
-          <label className="block text-xs text-muted mb-1">{isVideo ? "视频画面与运镜提示词" : "画面提示词"}</label>
+          <label className="block text-xs text-muted mb-1">{isVideo ? t("approval.videoPromptLabel") : t("approval.imagePromptLabel")}</label>
           <Textarea
             rows={3}
             value={prompt}
@@ -547,10 +557,10 @@ function MediaConfirmCard({
       {error && <Alert>{error}</Alert>}
       <div className="flex items-center gap-2">
         <Button variant="primary" disabled={busy} onClick={() => void submitDecision("approve")}>
-          <Check size={15} /> {busy ? "提交中…" : isVideo ? "确认生成视频" : `确认生成（${count} 张）`}
+          <Check size={15} /> {busy ? t("approval.submitting") : isVideo ? t("approval.confirmVideo") : t("approval.confirmImages", { count })}
         </Button>
         <Button variant="outline" disabled={busy} onClick={() => void submitDecision("reject")}>
-          <X size={15} /> 取消
+          <X size={15} /> {t("common.cancel")}
         </Button>
       </div>
     </div>
@@ -581,6 +591,7 @@ function ToolApprovalCard({
   approval: ExecutionApproval;
   onResolved: (decision: "approve" | "reject") => void;
 }) {
+  const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [rawArgs, setRawArgs] = useState(() => JSON.stringify(approval.arguments ?? {}, null, 2));
   const [busy, setBusy] = useState(false);
@@ -593,12 +604,12 @@ function ToolApprovalCard({
       try {
         const val = JSON.parse(rawArgs);
         if (!val || typeof val !== "object" || Array.isArray(val)) {
-          setError("参数必须是合法的 JSON 对象");
+          setError(t("approval.jsonMustBeObject"));
           return;
         }
         parsedArgs = val as Record<string, unknown>;
       } catch {
-        setError("参数 JSON 格式有误，请检查后重试");
+        setError(t("approval.jsonInvalid"));
         return;
       }
     }
@@ -613,7 +624,7 @@ function ToolApprovalCard({
       );
       onResolved(decision);
     } catch (cause) {
-      setError(getErrorMessage(cause, "提交确认结果失败"));
+      setError(getErrorMessage(cause, t("approval.submitApprovalFailed")));
     } finally {
       setBusy(false);
     }
@@ -624,7 +635,7 @@ function ToolApprovalCard({
       <div className="flex items-start justify-between gap-3 mb-2">
         <div className="flex items-center gap-2 font-medium">
           <ShieldAlert size={17} className="text-amber-600 shrink-0" />
-          <span>需要人工确认：{approval.tool_name}</span>
+          <span>{t("approval.manualConfirmTitle", { tool: approval.tool_name })}</span>
           <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-700">{approval.tool_source}</span>
         </div>
         <button
@@ -633,7 +644,7 @@ function ToolApprovalCard({
           disabled={busy}
           onClick={() => setEditing(v => !v)}
         >
-          {editing ? "收起编辑" : "修改参数"}
+          {editing ? t("approval.collapseEdit") : t("approval.editParams")}
         </button>
       </div>
       {approval.description && (
@@ -655,10 +666,10 @@ function ToolApprovalCard({
       {error && <div className="mb-2"><Alert>{error}</Alert></div>}
       <div className="flex items-center gap-2">
         <Button variant="primary" disabled={busy} onClick={() => void resolve("approve")}>
-          <Check size={15} /> {busy ? "提交中..." : "批准并继续"}
+          <Check size={15} /> {busy ? t("approval.submitting") : t("approval.approveContinue")}
         </Button>
         <Button variant="outline" disabled={busy} onClick={() => void resolve("reject")}>
-          <X size={15} /> 拒绝
+          <X size={15} /> {t("approval.reject")}
         </Button>
       </div>
     </div>
