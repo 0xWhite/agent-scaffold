@@ -150,7 +150,7 @@ def test_product_info_is_available_at_zero_balance_without_queueing_or_charging(
     assert app.state.worker.claim() is None
     snapshot = client.get(f"/api/conversations/{cid}").json()
     assert len(snapshot["messages"]) == 2 and snapshot["artifacts"] == []
-    assert snapshot["messages"][-1]["content"] == "我是 Zomeli，小红书运营 Agent。当前配置的文本模型是 GPT-6.2 Sol，用于对话、选题和写稿。"
+    assert snapshot["messages"][-1]["content"] == "我是 Agent Studio，通用 AI Agent 助手。当前配置的文本模型是 GPT-6.2 Sol，用于对话、深度分析与文档协作。"
     stream = client.get(f"/api/executions/{info['id']}/events").text
     assert '"charged": 0' in stream and '"status": "queued"' not in stream
     assert client.get("/api/points").json() == before == {"balance": 0, "price": 2, "entries": []}
@@ -647,7 +647,7 @@ def test_research_can_fall_back_and_draft_from_materials(workflow, configured):
     result = snapshot["artifacts"][0]["data"]
     assert result["sources"] == result["sample_quotes"] == []
     assert result["angle_source_ids"] == result["angle_evidence"] == [[], [], []]
-    assert "没有取得可核对的小红书样本" in snapshot["messages"][-1]["content"]
+    assert "没有取得可核对的外部参考样本" in snapshot["messages"][-1]["content"]
     draft = submit(client, cid, 3, "按这个写", target={
         "artifact_id": snapshot["artifacts"][0]["id"], "version": 1, "field": "angle", "item_id": "2",
     })

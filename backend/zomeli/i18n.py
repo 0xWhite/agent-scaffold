@@ -168,7 +168,7 @@ PROGRESS_PATTERNS_EN: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^等待确认[：:]\s*(.+)$"), r"Awaiting confirmation: \1"),
     (re.compile(r"^已批准执行\s*(.+)$"), r"Approved tool: \1"),
     (re.compile(r"^已拒绝执行\s*(.+)$"), r"Rejected tool: \1"),
-    (re.compile(r"^正在检索小红书参考[：:]\s*(.+)$"), r"Searching reference notes: \1"),
+    (re.compile(r"^正在检索(?:小红书|外部)参考[：:]\s*(.+)$"), r"Searching reference notes: \1"),
     (re.compile(r"^正在检索知识库[：:]\s*(.+)$"), r"Searching knowledge base: \1"),
     (re.compile(r"^正在调用外部工具[：:]\s*(.+)$"), r"Calling external tool: \1"),
     (re.compile(r"^正在调用工具[：:]\s*(.+)$"), r"Calling tool: \1"),

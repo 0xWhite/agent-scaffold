@@ -1,8 +1,13 @@
+import os
 import re
 from dataclasses import dataclass
 from unicodedata import normalize
 
 from .contracts import Turn
+
+
+def _app_name() -> str:
+    return os.getenv("APP_NAME", "Agent Studio").strip() or "Agent Studio"
 
 IDENTITY = re.compile(
     r"(?:你是谁|你叫什么(?:名字)?|你是什么(?:助手| *agent)|你是 *(?:chatgpt|openai(?:的)?(?: *ai *助手)?)"
@@ -33,16 +38,17 @@ class ProductInfo:
         question = normalize("NFKC", turn.text).strip().casefold().rstrip("?。.!！ ")
         question = re.sub(r"^(?:请问|想问一下)[,、 ]*| *(?:吗|呢|呀|啊)$", "", question)
         # Match the whole question so quoted text or mixed creative requests are not swallowed.
+        app_name = _app_name()
         if COVER_MODEL.fullmatch(question):
             if self.cover_model:
-                return f"当前配置的封面模型是 {self.cover_model}，用于生成封面和改图。"
-            return "Zomeli 当前未配置封面模型。"
+                return f"当前配置的生图模型是 {self.cover_model}，用于视觉生成与图片编辑。"
+            return f"{app_name} 当前未配置生图模型。"
         if TEXT_MODEL.fullmatch(question):
             if not self.text_model:
-                return "我是 Zomeli，小红书运营 Agent。当前没有可显示的文本模型。"
-            return f"我是 Zomeli，小红书运营 Agent。当前配置的文本模型是 {self.text_model}，用于对话、选题和写稿。"
+                return f"我是 {app_name}，通用 AI Agent 助手。当前没有可显示的文本模型。"
+            return f"我是 {app_name}，通用 AI Agent 助手。当前配置的文本模型是 {self.text_model}，用于对话、深度分析与文档协作。"
         if IDENTITY.fullmatch(question):
-            return "我是 Zomeli，小红书运营 Agent，可以帮你做选题、找参考、写稿和制作封面。"
+            return f"我是 {app_name}，通用 AI Agent 助手，可以帮你进行深度分析、知识检索、文档撰写、工具调用与多模态视觉生成。"
         return None
 
 

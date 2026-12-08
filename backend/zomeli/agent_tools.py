@@ -38,7 +38,7 @@ def _extract_slides_from_prompt(prompt: str, max_count: int) -> tuple[str, list[
 
 
 class SearchNotesArgs(BaseModel):
-    query: str = Field(min_length=1, max_length=180, description="小红书检索关键词，简洁明确")
+    query: str = Field(min_length=1, max_length=180, description="外部参考检索关键词，简洁明确")
 
 
 class GenerateImageArgs(BaseModel):
@@ -85,7 +85,7 @@ class GenerateCoversArgs(BaseModel):
         description="连续套图每页的独立分镜（series 模式下必填，长度须等于 count，且每页 prompt 必须互不相同、逐页推进）",
     )
     media_ratio: Literal["3:4", "9:16", "1:1", "4:3", "16:9"] | None = Field(
-        default="3:4", description="套图画幅比例，小红书默认 3:4"
+        default="3:4", description="多图画幅比例，默认 3:4"
     )
 
     @model_validator(mode="after")
@@ -348,7 +348,7 @@ async def _handle_search_notes(args: SearchNotesArgs, ctx: ToolExecutionContext)
     from .providers import ProviderError
 
     query = args.query.strip()
-    await ctx.emit_progress(f"正在检索小红书参考：{query[:24]}", tool_name="search_notes")
+    await ctx.emit_progress(f"正在检索外部参考：{query[:24]}", tool_name="search_notes")
     research = getattr(ctx.worker, "research", None)
     if research:
         provider_key = getattr(research, "provider_key", "note_search")
@@ -379,9 +379,9 @@ async def _handle_search_notes(args: SearchNotesArgs, ctx: ToolExecutionContext)
                     request_preview=query,
                     error=str(exc),
                 )
-            research_data = {"query": query, "sources": [], "limitation": "小红书检索暂不可用"}
+            research_data = {"query": query, "sources": [], "limitation": "外部检索服务暂不可用"}
     else:
-        research_data = {"query": query, "sources": [], "limitation": "小红书数据源尚未配置"}
+        research_data = {"query": query, "sources": [], "limitation": "外部检索数据源尚未配置"}
     return ToolResult(content=research_data, research_data=research_data)
 
 
@@ -467,7 +467,7 @@ def register_zomeli_tools(registry: ToolRegistry, *, include_media: bool = True)
     registry.register(
         ToolDef(
             name="search_notes",
-            description="检索小红书相关热门参考笔记与爆款角度。当用户要求调研、找参考、看近期热点时调用。",
+            description="检索外部数据源的相关参考资料与分析角度。当用户要求调研、找参考或了解行业动态时调用。",
             parameters_model=SearchNotesArgs,
             handler=_handle_search_notes,
             max_calls_per_turn=2,
@@ -490,7 +490,7 @@ def register_zomeli_tools(registry: ToolRegistry, *, include_media: bool = True)
         registry.register(
             ToolDef(
                 name="generate_covers",
-                description="为当前小红书笔记生成 1~5 张连贯故事套图（默认 mode='series'，规划 style_guide 与每页 slides 如封面/步骤一/步骤二）或多版封面候选（mode='candidates'）。",
+                description="为当前内容生成 1~5 张连贯视觉套图（默认 mode='series'，规划 style_guide 与每页 slides）或多版视觉候选（mode='candidates'）。",
                 parameters_model=GenerateCoversArgs,
                 handler=_handle_generate_covers,
                 is_heavy_media=True,

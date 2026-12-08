@@ -696,9 +696,9 @@ class Worker:
                                 request_preview=query,
                                 error=str(exc),
                             )
-                            research_data = {"query": query, "sources": [], "limitation": "小红书检索暂不可用"}
+                            research_data = {"query": query, "sources": [], "limitation": "外部检索服务暂不可用"}
                     else:
-                        research_data = {"query": query, "sources": [], "limitation": "小红书数据源尚未配置"}
+                        research_data = {"query": query, "sources": [], "limitation": "外部检索数据源尚未配置"}
                 await asyncio.to_thread(self.progress, key, "正在整理参考与内容角度")
                 try:
                     decision = await bind(settings, "research", text_model)({**context, "research_result": research_data}, research=True)
@@ -1109,9 +1109,9 @@ class Worker:
                 artifact = new_artifact(db, row.conversation_id, "research", data)
                 if not sources:
                     message = (
-                        "No verifiable reference notes were found. The angles in the workspace are for brainstorming—you can keep drafting from your own materials."
+                        "No verifiable external sources were found. The suggested directions in the workspace are for brainstorming—you can continue drafting from your own materials."
                         if exec_locale == "en"
-                        else "没有取得可核对的小红书样本。工作区里的角度仅供构思，可继续用你已有的素材写稿。"
+                        else "没有取得可核对的外部参考样本。工作区里的方向仅供构思，可继续用你已有的资料推进。"
                     )
             elif decision.action == "draft":
                 if not decision.title.strip() or not decision.body.strip():
