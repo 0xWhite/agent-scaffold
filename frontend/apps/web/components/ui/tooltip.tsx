@@ -23,7 +23,7 @@ export function Tooltip({ label, children }: { label: string; children: ReactEle
       </Primitive.Trigger>
       <Primitive.Portal>
         <Primitive.Content
-          className="pointer-events-none z-40 max-w-[min(380px,90vw)] whitespace-pre-wrap rounded-md border border-line-strong bg-elevated px-2.5 py-1.5 text-xs leading-relaxed text-ink shadow-lg"
+          className="zomeli-tooltip pointer-events-none z-40 max-w-[min(380px,90vw)] whitespace-pre-wrap rounded-md border border-line-strong bg-elevated px-2.5 py-1.5 text-xs leading-relaxed text-ink shadow-lg"
           sideOffset={6}
           collisionPadding={8}
         >

@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { Tooltip } from "./tooltip";
 
 const buttonBase =
-  "button inline-flex min-h-9 items-center justify-center gap-[7px] rounded-lg border border-transparent px-3 py-[7px] text-[13px] font-medium leading-[1.3] no-underline transition-colors duration-150";
+  "button inline-flex min-h-9 items-center justify-center gap-[7px] rounded-lg border border-transparent px-3 py-[7px] text-[13px] font-medium leading-[1.3] no-underline transition-[background-color,border-color,color,transform] duration-150 ease-[var(--ease-out)] enabled:active:scale-[0.97]";
 
 const variants = cva("", {
   variants: {

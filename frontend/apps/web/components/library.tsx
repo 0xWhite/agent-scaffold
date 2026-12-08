@@ -1,8 +1,9 @@
 "use client";
 
 import { api, getErrorMessage, json, onUnauthorized, type LibraryArea, type LibraryDetail, type LibraryItem, type LibraryKind, type LibraryPage } from "@zomeli/api";
-import { ArrowLeft, Bookmark, Download, FileText, FolderOpen, ImageIcon, MessageSquare, Plus, Search, Trash2, Upload, Video, X } from "lucide-react";
+import { ArrowLeft, Bookmark, Check, Copy, Download, FileText, FolderOpen, ImageIcon, Maximize2, MessageSquare, Plus, Search, Trash2, Upload, Video, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ImageLightbox } from "./image-lightbox";
 import { useI18n } from "./locale";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
@@ -110,6 +111,18 @@ function LibrarySearch({ value, onChange }: { value: string; onChange: (value: s
   </label>;
 }
 
+function SafeLibraryImage({ src, alt, className }: { src?: string; alt: string; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    return (
+      <div className="flex h-full min-h-[120px] w-full items-center justify-center bg-elevated text-muted">
+        <ImageIcon size={24} aria-hidden="true" />
+      </div>
+    );
+  }
+  return <img loading="lazy" decoding="async" src={src} alt={alt} className={className} onError={() => setFailed(true)} />;
+}
+
 function Tile({ item }: { item: LibraryItem }) {
   const { locale, t } = useI18n();
   const { Icon, labelKey } = info(item.kind);
@@ -122,7 +135,7 @@ function Tile({ item }: { item: LibraryItem }) {
     <div className="library-tile media-tile">
       {item.kind === "video" && !item.poster_url
         ? <video preload="metadata" muted playsInline src={`${item.preview_url}#t=0.001`} aria-hidden="true" />
-        : <img loading="lazy" decoding="async" src={item.poster_url ?? item.preview_url} alt="" />}
+        : <SafeLibraryImage src={item.poster_url ?? item.preview_url} alt="" />}
       {item.duration !== undefined && <span className="library-duration"><Video size={13} aria-hidden="true" />{duration(item.duration)}</span>}
     </div>
     <span className="library-caption"><span>{item.name}</span><time dateTime={item.created_at}>{timeFormats[locale].format(new Date(item.created_at))}</time></span>
@@ -258,6 +271,8 @@ function ItemDetail({ item, area, busy, onBack, onConversation, onAttach, onRemo
   const [pending, setPending] = useState(false);
   const [saved, setSaved] = useState<Set<number>>(new Set());
   const [remove, setRemove] = useState(false);
+  const [copiedNote, setCopiedNote] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const removeOpener = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const path = area === "history" ? `/library/history/${item.kind}/${item.id}` : `/library/materials/${item.id}`;
@@ -286,7 +301,32 @@ function ItemDetail({ item, area, busy, onBack, onConversation, onAttach, onRemo
     <header className="library-detail-header"><Button onClick={onBack} disabled={pending}><ArrowLeft size={18} /> {t("library.backToList")}</Button><span>{areaLabel} / {kindLabel}</span></header>
     <div className="library-detail-layout">
       <div className={`library-preview preview-${item.kind}`}>
-        {item.kind === "note" ? (shown && <article><h2>{shown.name}</h2><div>{shown.body}</div></article>) : item.kind === "image" ? <img src={item.preview_url} alt={item.name} /> : <video controls playsInline preload="metadata" src={item.poster_url ? item.preview_url : `${item.preview_url}#t=0.001`} poster={item.poster_url || undefined} aria-label={item.name} />}
+        {item.kind === "note" ? (
+          shown ? (
+            <article><h2>{shown.name}</h2><div>{shown.body}</div></article>
+          ) : (
+            <article className="space-y-3" aria-busy="true">
+              <Skeleton className="h-7 w-2/3" />
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-5/6" />
+              <Skeleton className="h-4 w-4/5" />
+            </article>
+          )
+        ) : item.kind === "image" ? (
+          <button
+            type="button"
+            onClick={() => setLightboxOpen(true)}
+            className="group relative max-h-full max-w-full cursor-zoom-in overflow-hidden rounded-xl"
+            aria-label={t("result.viewLarge")}
+          >
+            <SafeLibraryImage src={item.preview_url} alt={item.name} />
+            <span className="pointer-events-none absolute right-3 top-3 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#0e0f12]/70 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100">
+              <Maximize2 size={14} aria-hidden="true" />
+            </span>
+          </button>
+        ) : (
+          <video controls playsInline preload="metadata" src={item.poster_url ? item.preview_url : `${item.preview_url}#t=0.001`} poster={item.poster_url || undefined} aria-label={item.name} />
+        )}
       </div>
       <aside className="library-inspector" aria-label={t("library.detailAria")}>
         <h1 ref={heading} tabIndex={-1}>{detail?.name ?? item.name}</h1>
@@ -313,15 +353,37 @@ function ItemDetail({ item, area, busy, onBack, onConversation, onAttach, onRemo
             <Button variant="primary" disabled={busy || pending} onClick={() => void act(() => onAttach(item))}><MessageSquare size={16} /> {t("library.useInChat")}</Button>
             <Button ref={removeOpener} variant="outline" disabled={pending} onClick={() => { setActionError(""); setRemove(true); }}><Trash2 size={16} /> {t("library.removeMaterial")}</Button>
           </>}
+          {item.kind === "note" && shown.body && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                void navigator.clipboard?.writeText(`${shown.name}\n\n${shown.body}`).then(() => {
+                  setCopiedNote(true);
+                  window.setTimeout(() => setCopiedNote(false), 1800);
+                });
+              }}
+            >
+              {copiedNote ? <Check size={16} className="text-success" /> : <Copy size={16} />}
+              {copiedNote ? t("common.copied") : t("common.copy")}
+            </Button>
+          )}
           {shown.download_url && <Button asChild variant="outline"><a href={shown.download_url}><Download size={16} /> {t("common.download")}</a></Button>}
         </div>}
       </aside>
     </div>
+    {lightboxOpen && item.kind === "image" && item.preview_url && (
+      <ImageLightbox
+        images={[{ id: item.id, src: item.preview_url, label: detail?.name ?? item.name, downloadUrl: shown?.download_url }]}
+        index={0}
+        onIndexChange={() => {}}
+        onClose={() => setLightboxOpen(false)}
+      />
+    )}
     {remove && <AlertDialog open onOpenChange={open => { if (!open && !pending) setRemove(false); }}>
       <AlertDialogContent className="account-sheet" onCloseAutoFocus={event => { if (removeOpener.current) { event.preventDefault(); removeOpener.current.focus(); } }}>
         <AlertDialogTitle>{t("library.removeMaterial")}</AlertDialogTitle><AlertDialogDescription>{t("library.removeConfirmDesc", { name: item.name })}</AlertDialogDescription>
         {actionError && <Alert className="error">{actionError}</Alert>}
-        <div className="library-actions"><AlertDialogCancel asChild><Button variant="outline" disabled={pending}>{t("common.cancel")}</Button></AlertDialogCancel>
+        <div className="flex items-center justify-end gap-2 border-t border-line-soft pt-3"><AlertDialogCancel asChild><Button variant="outline" disabled={pending}>{t("common.cancel")}</Button></AlertDialogCancel>
           <AlertDialogAction asChild><Button variant="destructive" disabled={pending} onClick={event => { event.preventDefault(); void act(async () => { await api(path, { method: "DELETE" }); onRemoved(); }); }}>{pending ? t("library.removing") : t("library.confirmRemove")}</Button></AlertDialogAction></div>
       </AlertDialogContent>
     </AlertDialog>}

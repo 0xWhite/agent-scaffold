@@ -231,7 +231,7 @@ export function AccountMenu({
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-line/70" aria-hidden="true">
                   <div
-                    className="h-full rounded-full bg-ink/85 transition-all duration-300"
+                    className="h-full rounded-full bg-accent transition-[width] duration-300 ease-[var(--ease-out)]"
                     style={{ width: `${planPercent}%` }}
                   />
                 </div>

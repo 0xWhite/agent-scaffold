@@ -141,11 +141,34 @@ export function AccountPoints({ email, points }: { email: string; points: Points
 
 export function PointsLedger({ entries }: { entries?: LedgerEntry[] }) {
   const { locale, t } = useI18n();
-  if (!entries) return <div role="status"><span className="sr-only">{t("points.loadingLedger")}</span><Skeleton /></div>;
+  if (!entries) {
+    return (
+      <div role="status" className="space-y-2 py-1">
+        <span className="sr-only">{t("points.loadingLedger")}</span>
+        <Skeleton className="h-12 w-full rounded-xl" />
+        <Skeleton className="h-12 w-full rounded-xl" />
+        <Skeleton className="h-12 w-full rounded-xl" />
+      </div>
+    );
+  }
   if (!entries.length) return <Empty className="points-empty">{t("points.ledgerEmpty")}</Empty>;
 
-  return <ScrollArea className="points-scroll" role="region" aria-label={t("points.ledgerScrollAria")} tabIndex={0}><ul className="points-list" aria-label={t("points.ledgerListAria")}>{entries.map((entry, index) => <li key={`${entry.created_at}-${index}`}>
-    <span>{ledgerReasonFor(entry.reason, locale)}{entry.note && <small>{entry.note}</small>}<small>{formatDateTimeFor(entry.created_at, locale)}</small></span>
-    <strong>{entry.amount > 0 ? "+" : ""}{entry.amount}</strong>
-  </li>)}</ul></ScrollArea>;
+  return (
+    <ScrollArea className="points-scroll" role="region" aria-label={t("points.ledgerScrollAria")} tabIndex={0}>
+      <ul className="points-list" aria-label={t("points.ledgerListAria")}>
+        {entries.map((entry, index) => (
+          <li key={`${entry.created_at}-${index}`}>
+            <span>
+              {ledgerReasonFor(entry.reason, locale)}
+              {entry.note && <small>{entry.note}</small>}
+              <small>{formatDateTimeFor(entry.created_at, locale)}</small>
+            </span>
+            <strong className={entry.amount > 0 ? "font-mono text-success-ink" : "font-mono text-text"}>
+              {entry.amount > 0 ? "+" : ""}{entry.amount}
+            </strong>
+          </li>
+        ))}
+      </ul>
+    </ScrollArea>
+  );
 }

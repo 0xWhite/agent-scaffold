@@ -24,6 +24,18 @@ export function GeneratedVideo({ id, label, hasPoster }: { id: string; label: st
     aria-label={label} controls playsInline preload="metadata" />;
 }
 
+function SafeThumb({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <span className="flex aspect-[3/4] w-[min(64px,30%)] items-center justify-center rounded-[5px] border border-line bg-elevated text-muted">
+        <ImageIcon size={16} aria-hidden="true" />
+      </span>
+    );
+  }
+  return <img src={src} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+}
+
 export const ResultCard = memo(function ResultCard({ artifact, onOpen }: { artifact: Artifact; onOpen: (artifact: Artifact, opener: HTMLElement) => void }) {
   const { locale, t } = useI18n();
   const [copied, setCopied] = useState(false);
@@ -74,27 +86,38 @@ export const ResultCard = memo(function ResultCard({ artifact, onOpen }: { artif
         });
       }
     : null;
-  return <div className="relative mt-[10px] w-full max-w-[440px]">
-    <Button variant="custom" type="button" className="result-card !mt-0" onClick={event => onOpen(artifact, event.currentTarget)}
-      aria-label={t("result.openCardAria", { label, title: artifact.data.title, version: artifact.version })}>
-      <span className="result-meta"><Icon size={15} aria-hidden="true" />{label}<span>V{artifact.version}</span></span>
-      <strong>{artifact.data.title}</strong>
-      {artifact.kind === "draft" && <span className="result-summary">{artifact.data.body}</span>}
-      {artifact.kind === "research" && <span className="result-summary">{artifact.data.sources.length ? t("result.researchSources", { count: artifact.data.sources.length }) : t("result.researchNoSources")}</span>}
-      {artifact.kind === "cover" && <span className="result-thumbnails">{artifact.data.images.map(image =>
-        <img key={image.id} src={`/api/assets/${image.id}?thumbnail=true`} alt={image.label} loading="lazy" decoding="async" />)}</span>}
-      <ArrowUpRight className="result-open" size={17} aria-hidden="true" />
-    </Button>
-    {copyDraft && (
+  return <div className="mt-[10px] w-full max-w-[440px]">
+    <div className="result-card !mt-0 !pr-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="result-meta"><Icon size={15} aria-hidden="true" />{label}<span className="font-mono">V{artifact.version}</span></span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {copyDraft && (
+            <button
+              type="button"
+              onClick={event => { event.stopPropagation(); copyDraft(); }}
+              className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas px-2 py-0.5 text-xs text-muted transition-colors hover:border-line-strong hover:text-ink cursor-pointer"
+              aria-label={t("result.copyDraftAria")}
+              title={t("result.copyDraftTitle")}
+            >
+              {copied ? <><Check size={12} className="text-success" />{t("common.copied")}</> : <><Copy size={12} />{t("common.copy")}</>}
+            </button>
+          )}
+          <Button variant="custom" type="button" className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-elevated hover:text-ink" onClick={event => onOpen(artifact, event.currentTarget)} aria-label={t("result.openCardAria", { label, title: artifact.data.title, version: artifact.version })}>
+            <ArrowUpRight size={16} aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
       <button
         type="button"
-        onClick={event => { event.stopPropagation(); copyDraft(); }}
-        className="absolute top-2.5 right-9 inline-flex items-center gap-1 rounded-md border border-line bg-surface/95 px-2 py-0.5 text-xs text-muted hover:border-line-strong hover:text-ink transition-colors cursor-pointer"
-        aria-label={t("result.copyDraftAria")}
-        title={t("result.copyDraftTitle")}
+        onClick={event => onOpen(artifact, event.currentTarget)}
+        className="grid gap-1 text-left cursor-pointer"
       >
-        {copied ? <><Check size={12} className="text-emerald-600" />{t("common.copied")}</> : <><Copy size={12} />{t("common.copy")}</>}
+        <strong>{artifact.data.title}</strong>
+        {artifact.kind === "draft" && <span className="result-summary">{artifact.data.body}</span>}
+        {artifact.kind === "research" && <span className="result-summary">{artifact.data.sources.length ? t("result.researchSources", { count: artifact.data.sources.length }) : t("result.researchNoSources")}</span>}
+        {artifact.kind === "cover" && <span className="result-thumbnails">{artifact.data.images.map(image =>
+          <SafeThumb key={image.id} src={`/api/assets/${image.id}?thumbnail=true`} alt={image.label} />)}</span>}
       </button>
-    )}
+    </div>
   </div>;
 });

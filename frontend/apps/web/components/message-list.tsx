@@ -2,10 +2,10 @@
 
 import type { Artifact, Execution, InteractiveUiPayload, Message, ResolvedUserInput, TodoListPayload } from "@zomeli/api";
 import { BRAND_NAME } from "@zomeli/i18n";
-import { FileText, Pencil, Quote, RefreshCw } from "lucide-react";
+import { Check, Copy, FileText, Pencil, Quote, RefreshCw } from "lucide-react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { memo } from "react";
+import { memo, useState } from "react";
 import { useSmoothStream } from "@/lib/use-smooth-stream";
 import brandMark from "../../../assets/brand/zomeli-mark.svg";
 import { ChatAttachments } from "./chat-attachments";
@@ -76,6 +76,7 @@ export const MessageList = memo(function MessageList({
   onSendFollowup,
 }: MessageListProps) {
   const { t } = useI18n();
+  const [copiedId, setCopiedId] = useState<number | null>(null);
   const isStreamingActive = Boolean(loading || running);
   const smoothContent = useSmoothStream(streamingContent, isStreamingActive);
   const smoothReasoning = useSmoothStream(streamingReasoning, isStreamingActive);
@@ -155,6 +156,21 @@ export const MessageList = memo(function MessageList({
                     >
                       <RefreshCw size={14} />{t("message.regenerate")}
                     </Button>
+                    {message.content.trim() && (
+                      <Button
+                        type="button"
+                        tooltip={copiedId === message.id ? t("common.copied") : t("common.copy")}
+                        aria-label={copiedId === message.id ? t("common.copied") : t("common.copy")}
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(message.content).then(() => {
+                            setCopiedId(message.id);
+                            window.setTimeout(() => setCopiedId(cur => cur === message.id ? null : cur), 1800);
+                          });
+                        }}
+                      >
+                        {copiedId === message.id ? <Check size={14} className="text-success" /> : <Copy size={14} />}
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       tooltip={t("message.quote")}

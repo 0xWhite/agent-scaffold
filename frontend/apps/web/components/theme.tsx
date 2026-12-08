@@ -94,7 +94,8 @@ export function ThemeToggle({ className }: { className?: string }) {
       aria-label={label}
       aria-pressed={isLight}
     >
-      {isLight ? <Moon size={16} aria-hidden="true" /> : <Sun size={16} aria-hidden="true" />}
+      <Sun size={16} aria-hidden="true" className="theme-icon-sun" />
+      <Moon size={16} aria-hidden="true" className="theme-icon-moon" />
     </Button>
   );
 }

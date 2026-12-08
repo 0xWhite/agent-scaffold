@@ -635,16 +635,16 @@ function ToolApprovalCard({
   }
 
   return (
-    <div className="my-3 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
-      <div className="flex items-start justify-between gap-3 mb-2">
-        <div className="flex items-center gap-2 font-medium">
-          <ShieldAlert size={17} className="text-amber-600 shrink-0" />
+    <div className="my-3 rounded-2xl border border-warning/40 bg-warning-bg p-4 text-sm">
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <div className="flex items-center gap-2 font-medium text-ink">
+          <ShieldAlert size={17} className="shrink-0 text-warning" />
           <span>{t("approval.manualConfirmTitle", { tool: approval.tool_name })}</span>
-          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-700">{approval.tool_source}</span>
+          <span className="rounded-md bg-warning/15 px-1.5 py-0.5 font-mono text-xs text-warning-ink">{approval.tool_source}</span>
         </div>
         <button
           type="button"
-          className="text-xs underline text-[var(--muted)]"
+          className="text-xs text-muted underline underline-offset-3 hover:text-ink"
           disabled={busy}
           onClick={() => setEditing(v => !v)}
         >
@@ -652,18 +652,18 @@ function ToolApprovalCard({
         </button>
       </div>
       {approval.description && (
-        <p className="text-xs text-[var(--muted)] mb-2">{approval.description}</p>
+        <p className="mb-2 text-xs text-muted">{approval.description}</p>
       )}
       {editing ? (
         <Textarea
           rows={5}
-          className="font-mono text-xs mb-3"
+          className="mb-3 font-mono text-xs"
           value={rawArgs}
           onChange={e => setRawArgs(e.target.value)}
           disabled={busy}
         />
       ) : (
-        <pre className="mb-3 max-h-40 overflow-auto rounded-lg bg-black/5 p-2.5 text-xs font-mono whitespace-pre-wrap">
+        <pre className="mb-3 max-h-40 overflow-auto rounded-lg border border-line bg-canvas p-2.5 font-mono text-xs text-text whitespace-pre-wrap">
           {rawArgs}
         </pre>
       )}

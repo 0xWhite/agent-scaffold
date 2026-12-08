@@ -1,7 +1,7 @@
 "use client";
 
 import { api, type Account, type HistoryEntry, type Points, type ProductInfo } from "@zomeli/api";
-import { ArrowLeft, Plus, ReceiptText, X } from "lucide-react";
+import { ArrowLeft, BookOpen, Brain, Plus, ReceiptText, Sparkles, X } from "lucide-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { AccountPoints, PointsLedger } from "./account-points";
 import { useI18n } from "./locale";
@@ -50,6 +50,13 @@ export function AccountDialogs({
   onCloseSheet,
   onSwitchLedger,
   onNewConversation,
+  ragEnabled = false,
+  skillsEnabled = false,
+  memoryEnabled = false,
+  selectedSkillCount = 0,
+  onOpenKnowledge,
+  onOpenSkills,
+  onOpenMemory,
   rename,
   newTitle,
   editError,
@@ -76,6 +83,13 @@ export function AccountDialogs({
   onCloseSheet: () => void;
   onSwitchLedger: (show: boolean) => void;
   onNewConversation: () => void;
+  ragEnabled?: boolean;
+  skillsEnabled?: boolean;
+  memoryEnabled?: boolean;
+  selectedSkillCount?: number;
+  onOpenKnowledge?: () => void;
+  onOpenSkills?: () => void;
+  onOpenMemory?: () => void;
   rename: HistoryEntry | null;
   newTitle: string;
   editError: string;
@@ -122,7 +136,26 @@ export function AccountDialogs({
           <DialogDescription className="sr-only">{sheets[sheet ?? "points"].description}</DialogDescription>
           {sheet === "history" ? (
             <>
-              <Button variant="outline" disabled={controlsBusy} onClick={onNewConversation}><Plus size={16} /> {t("chat.newChat")}</Button>
+              <Button variant="primary" disabled={controlsBusy} onClick={onNewConversation}><Plus size={16} /> {t("chat.newChat")}</Button>
+              {(ragEnabled || skillsEnabled || memoryEnabled) && (
+                <div className="grid grid-cols-3 gap-1.5 border-b border-line-soft pb-3">
+                  {ragEnabled && onOpenKnowledge && (
+                    <Button variant="outline" className="px-2 text-xs" onClick={onOpenKnowledge}>
+                      <BookOpen size={14} aria-hidden="true" /> {t("chat.knowledge")}
+                    </Button>
+                  )}
+                  {skillsEnabled && onOpenSkills && (
+                    <Button variant="outline" className="px-2 text-xs" onClick={onOpenSkills}>
+                      <Sparkles size={14} aria-hidden="true" /> {t("chat.skills")}{selectedSkillCount > 0 ? ` (${selectedSkillCount})` : ""}
+                    </Button>
+                  )}
+                  {memoryEnabled && onOpenMemory && (
+                    <Button variant="outline" className="px-2 text-xs" onClick={onOpenMemory}>
+                      <Brain size={14} aria-hidden="true" /> {t("chat.memory")}
+                    </Button>
+                  )}
+                </div>
+              )}
               <div className="history-list">{conversationButtons}</div>
             </>
           ) : sheet === "about" ? (
@@ -159,7 +192,7 @@ export function AccountDialogs({
               />
             </Field>
             {editError && <Alert className="error">{editError}</Alert>}
-            <div className="library-actions">
+            <div className="flex items-center justify-end gap-2 border-t border-line-soft pt-3">
               <DialogClose asChild><Button type="button" variant="outline" disabled={editing}>{t("common.cancel")}</Button></DialogClose>
               <Button type="submit" variant="primary" disabled={!newTitle.trim() || editing}>
                 {editing ? t("common.saving") : t("common.save")}
@@ -176,7 +209,7 @@ export function AccountDialogs({
             {t("sheet.deleteDesc", { title: remove?.title ?? "" })}
           </AlertDialogDescription>
           {deleteError && <Alert className="error">{deleteError}</Alert>}
-          <div className="library-actions">
+          <div className="flex items-center justify-end gap-2 border-t border-line-soft pt-3">
             <AlertDialogCancel asChild><Button variant="outline" disabled={deleting}>{t("common.cancel")}</Button></AlertDialogCancel>
             <Button variant="destructive" disabled={deleting} onClick={onConfirmDelete}>
               {deleting ? t("common.deleting") : t("sheet.confirmDelete")}

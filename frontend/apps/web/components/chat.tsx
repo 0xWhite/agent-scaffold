@@ -405,9 +405,16 @@ export function ChatApp() {
     setPicker(false);
   }), []);
 
+  const lastScrollConvId = useRef<string | undefined>(undefined);
   useEffect(() => {
     const scroll = chatScroll.current;
-    if (scroll) scroll.scrollTop = scroll.scrollHeight;
+    if (!scroll) return;
+    const switchedConversation = lastScrollConvId.current !== detail?.id;
+    lastScrollConvId.current = detail?.id;
+    const distanceFromBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight;
+    if (switchedConversation || distanceFromBottom < 140) {
+      scroll.scrollTop = scroll.scrollHeight;
+    }
   }, [detail?.id, detail?.messages, loading, progress?.steps.length, streaming?.content, streaming?.reasoning]);
   useEffect(() => () => {
     if (studioCache && composerRef.current) {
@@ -1089,10 +1096,10 @@ export function ChatApp() {
           />
         )}
         {skillsEnabled && selectedSkills.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 mb-1.5">
+          <div className="mx-auto mb-2 flex w-full max-w-[var(--content-width)] flex-wrap gap-1.5">
             {selectedSkills.map(skill => (
               <span key={skill.id} className="inline-flex items-center gap-1 rounded-full border border-line bg-elevated px-2.5 py-0.5 text-xs text-ink">
-                <Sparkles size={12} aria-hidden="true" />
+                <Sparkles size={12} aria-hidden="true" className="text-accent-ink" />
                 {skill.name}
                 <button
                   type="button"
@@ -1161,6 +1168,13 @@ export function ChatApp() {
       onCloseSheet={() => { setSheet(null); setLedgerFromPlans(false); }}
       onSwitchLedger={switchLedger}
       onNewConversation={() => void newConversation()}
+      ragEnabled={ragEnabled}
+      skillsEnabled={skillsEnabled}
+      memoryEnabled={memoryEnabled}
+      selectedSkillCount={selectedSkills.length}
+      onOpenKnowledge={() => { setSheet(null); setKnowledgeOpen(true); }}
+      onOpenSkills={() => { setSheet(null); setSkillsOpen(true); }}
+      onOpenMemory={() => { setSheet(null); setMemoryOpen(true); }}
       rename={rename}
       newTitle={newTitle}
       editError={editError}

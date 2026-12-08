@@ -43,7 +43,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       </head>
       <body>
         <ThemeProvider>
-          <TooltipProvider delayDuration={400}>{children}</TooltipProvider>
+          <TooltipProvider delayDuration={300} skipDelayDuration={250}>{children}</TooltipProvider>
         </ThemeProvider>
       </body>
     </html>

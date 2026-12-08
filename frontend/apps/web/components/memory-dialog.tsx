@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useI18n } from "./locale";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
-import { Alert } from "./ui/feedback";
+import { Alert, Skeleton } from "./ui/feedback";
 import { Textarea } from "./ui/textarea";
 
 const FALLBACK_KEYS = ["preference", "profile", "fact", "goal", "other"] as const;
@@ -43,6 +43,7 @@ export function MemoryDialog({
   const [category, setCategory] = useState<string>("preference");
   const [content, setContent] = useState("");
   const [saving, setSaving] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -240,7 +241,13 @@ export function MemoryDialog({
           )}
 
           <div className="space-y-2.5">
-            {loading && <div className="py-10 text-center text-xs text-muted">{t("memory.loading")}</div>}
+            {loading && (
+              <div className="space-y-2.5 py-2" aria-busy="true" aria-label={t("memory.loading")}>
+                <Skeleton className="h-[72px] w-full rounded-xl" />
+                <Skeleton className="h-[72px] w-full rounded-xl" />
+                <Skeleton className="h-[72px] w-full rounded-xl" />
+              </div>
+            )}
             {!loading && visible.length === 0 && (
               <div className="rounded-xl border border-dashed border-line py-10 text-center text-xs text-muted">
                 {t("memory.empty")}
@@ -249,7 +256,7 @@ export function MemoryDialog({
             {visible.map(item => (
               <div
                 key={item.id}
-                className={`flex items-start justify-between gap-3 rounded-xl border border-line-soft bg-elevated/25 p-3.5 ${item.enabled ? "" : "opacity-55"}`}
+                className={`flex flex-col gap-3 rounded-xl border border-line-soft bg-elevated/25 p-3.5 sm:flex-row sm:items-start sm:justify-between ${item.enabled ? "" : "opacity-55"}`}
               >
                 <div className="min-w-0 flex-1">
                   <div className="mb-1.5 flex items-center gap-1.5">
@@ -258,13 +265,24 @@ export function MemoryDialog({
                   </div>
                   <p className="break-words whitespace-pre-wrap text-sm text-ink">{item.content}</p>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                   <Button type="button" variant="outline" onClick={() => void toggleEnabled(item)}>
                     {item.enabled ? t("memory.active") : t("memory.inactive")}
                   </Button>
-                  <Button type="button" variant="ghost" aria-label={t("memory.deleteAria")} onClick={() => void removeMemory(item.id)}>
-                    <Trash2 size={14} />
-                  </Button>
+                  {confirmDeleteId === item.id ? (
+                    <>
+                      <Button type="button" variant="destructive" className="min-h-8 px-2.5 text-xs" onClick={() => { setConfirmDeleteId(null); void removeMemory(item.id); }}>
+                        {t("sheet.confirmDelete")}
+                      </Button>
+                      <Button type="button" variant="ghost" className="min-h-8 px-2 text-xs" onClick={() => setConfirmDeleteId(null)}>
+                        {t("common.cancel")}
+                      </Button>
+                    </>
+                  ) : (
+                    <Button type="button" variant="ghost" aria-label={t("memory.deleteAria")} onClick={() => setConfirmDeleteId(item.id)}>
+                      <Trash2 size={14} />
+                    </Button>
+                  )}
                 </div>
               </div>
             ))}

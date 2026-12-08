@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./locale";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
-import { Alert } from "./ui/feedback";
+import { Alert, Skeleton } from "./ui/feedback";
 import { Input } from "./ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Textarea } from "./ui/textarea";
@@ -53,6 +53,7 @@ export function SkillsDialog({
   const [inspectSkill, setInspectSkill] = useState<AgentSkill | null>(null);
   const [inspectFiles, setInspectFiles] = useState<AgentSkillFile[]>([]);
   const [inspectLoading, setInspectLoading] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -273,7 +274,13 @@ export function SkillsDialog({
               </div>
 
               <div className="space-y-2.5">
-                {loading && <div className="py-12 text-center text-xs text-muted">{t("skills.loading")}</div>}
+                {loading && (
+                  <div className="space-y-2.5 py-2" aria-busy="true" aria-label={t("skills.loading")}>
+                    <Skeleton className="h-[74px] w-full rounded-xl" />
+                    <Skeleton className="h-[74px] w-full rounded-xl" />
+                    <Skeleton className="h-[74px] w-full rounded-xl" />
+                  </div>
+                )}
                 {!loading && skills.length === 0 && (
                   <div className="rounded-xl border border-dashed border-line py-10 text-center text-xs text-muted">
                     {t("skills.empty")}
@@ -283,12 +290,13 @@ export function SkillsDialog({
                   const active = selectedIds.includes(skill.id);
                   const disabledSelect = !active && selectedIds.length >= 5;
                   const fileCount = skill.file_count ?? 0;
+                  const confirming = confirmDeleteId === skill.id;
                   return (
                     <div
                       key={skill.id}
-                      className={`rounded-xl border p-3.5 transition-colors ${active ? "border-line-strong bg-elevated/60" : "border-line-soft bg-elevated/25 hover:border-line"}`}
+                      className={`rounded-xl border p-3.5 transition-colors ${active ? "border-accent/60 bg-accent-soft/40" : "border-line-soft bg-elevated/25 hover:border-line"}`}
                     >
-                      <div className="flex items-start justify-between gap-3">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-sm font-medium text-ink">{skill.name}</span>
@@ -306,7 +314,7 @@ export function SkillsDialog({
                           </div>
                           {skill.description && <p className="mt-1 text-xs leading-relaxed text-muted">{skill.description}</p>}
                         </div>
-                        <div className="flex shrink-0 items-center gap-1">
+                        <div className="flex shrink-0 flex-wrap items-center gap-1">
                           <Button
                             type="button"
                             variant={active ? "primary" : "outline"}
@@ -325,14 +333,25 @@ export function SkillsDialog({
                             <Download size={14} />
                           </a>
                           {!skill.readonly && (
-                            <>
-                              <Button type="button" variant="ghost" aria-label={t("skills.editAria", { name: skill.name })} onClick={() => startEdit(skill)}>
-                                <Pencil size={14} />
-                              </Button>
-                              <Button type="button" variant="ghost" aria-label={t("skills.deleteAria", { name: skill.name })} onClick={() => void removeSkill(skill)}>
-                                <Trash2 size={14} />
-                              </Button>
-                            </>
+                            confirming ? (
+                              <>
+                                <Button type="button" variant="destructive" className="min-h-8 px-2.5 text-xs" onClick={() => { setConfirmDeleteId(null); void removeSkill(skill); }}>
+                                  {t("sheet.confirmDelete")}
+                                </Button>
+                                <Button type="button" variant="ghost" className="min-h-8 px-2 text-xs" onClick={() => setConfirmDeleteId(null)}>
+                                  {t("common.cancel")}
+                                </Button>
+                              </>
+                            ) : (
+                              <>
+                                <Button type="button" variant="ghost" aria-label={t("skills.editAria", { name: skill.name })} onClick={() => startEdit(skill)}>
+                                  <Pencil size={14} />
+                                </Button>
+                                <Button type="button" variant="ghost" aria-label={t("skills.deleteAria", { name: skill.name })} onClick={() => setConfirmDeleteId(skill.id)}>
+                                  <Trash2 size={14} />
+                                </Button>
+                              </>
+                            )
                           )}
                         </div>
                       </div>

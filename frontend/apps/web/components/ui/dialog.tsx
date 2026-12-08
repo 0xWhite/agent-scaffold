@@ -24,9 +24,9 @@ function focusDialog(event: Event) {
 export function DialogContent({ className, onOpenAutoFocus = focusDialog, ...props }: ComponentProps<typeof DialogPrimitive.Content>) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-20 bg-[var(--overlay)]" />
+      <DialogPrimitive.Overlay className="zomeli-overlay fixed inset-0 z-20 bg-[var(--overlay)]" />
       <DialogPrimitive.Content
-        className={cn("fixed top-1/2 left-1/2 z-[21] -translate-x-1/2 -translate-y-1/2", className)}
+        className={cn("zomeli-dialog fixed top-1/2 left-1/2 z-[21] -translate-x-1/2 -translate-y-1/2", className)}
         onOpenAutoFocus={onOpenAutoFocus}
         {...props}
       />

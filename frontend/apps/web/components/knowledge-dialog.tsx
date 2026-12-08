@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "./locale";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
-import { Alert } from "./ui/feedback";
+import { Alert, Skeleton } from "./ui/feedback";
 import { Input } from "./ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Textarea } from "./ui/textarea";
@@ -39,6 +39,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const [editCategory, setEditCategory] = useState("通用");
   const [editContent, setEditContent] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -440,7 +441,11 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
 
               <div className="space-y-2">
                 {loading ? (
-                  <div className="py-10 text-center text-xs text-muted">{t("knowledge.loadingList")}</div>
+                  <div className="space-y-2 py-2" aria-busy="true" aria-label={t("knowledge.loadingList")}>
+                    <Skeleton className="h-[66px] w-full rounded-xl" />
+                    <Skeleton className="h-[66px] w-full rounded-xl" />
+                    <Skeleton className="h-[66px] w-full rounded-xl" />
+                  </div>
                 ) : docs.length === 0 ? (
                   <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-line py-10 text-center">
                     <BookOpen size={24} className="mb-2 text-muted opacity-70" />
@@ -490,14 +495,25 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
                             </div>
                           </div>
                         </button>
-                        <Button
-                          variant="ghost"
-                          className="shrink-0 opacity-70 transition-opacity group-hover:opacity-100"
-                          aria-label={t("knowledge.deleteDocAria", { title: doc.title })}
-                          onClick={() => void handleDelete(doc.id)}
-                        >
-                          <Trash2 size={15} />
-                        </Button>
+                        {confirmDeleteId === doc.id ? (
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Button variant="destructive" className="min-h-8 px-2.5 text-xs" onClick={() => { setConfirmDeleteId(null); void handleDelete(doc.id); }}>
+                              {t("sheet.confirmDelete")}
+                            </Button>
+                            <Button variant="ghost" className="min-h-8 px-2 text-xs" onClick={() => setConfirmDeleteId(null)}>
+                              {t("common.cancel")}
+                            </Button>
+                          </div>
+                        ) : (
+                          <Button
+                            variant="ghost"
+                            className="shrink-0 opacity-70 transition-opacity group-hover:opacity-100"
+                            aria-label={t("knowledge.deleteDocAria", { title: doc.title })}
+                            onClick={() => setConfirmDeleteId(doc.id)}
+                          >
+                            <Trash2 size={15} />
+                          </Button>
+                        )}
                       </div>
                     ));
                   })()

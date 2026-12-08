@@ -89,7 +89,12 @@ export function Workspace(props: WorkspaceProps) {
     video: t("workspace.kindVideo"),
   };
   const counts = { draft: 0, cover: 0, research: 0, image: 0, video: 0 };
-  const tabs = artifacts.map(item => ({ id: item.id, label: `${artifactLabels[item.kind]} ${++counts[item.kind]}` }));
+  const tabs = artifacts.map(item => ({
+    id: item.id,
+    label: `${artifactLabels[item.kind]} ${++counts[item.kind]}`,
+    version: item.version,
+    title: item.data.title,
+  }));
   const currentLabel = tabs.find(item => item.id === current.id)?.label ?? artifactLabels[current.kind];
   return <Tabs asChild value={current.id} onValueChange={id => onArtifact(id, true)}><aside className="workspace" aria-label={t("workspace.title")}>
     <header className="workspace-header">
@@ -97,8 +102,21 @@ export function Workspace(props: WorkspaceProps) {
       <Button className="workspace-back" onClick={onClose}><ChevronLeft size={17} /> {t("workspace.backToChat")}</Button>
       <Button className="workspace-close" aria-label={t("workspace.collapse")} tooltip={t("workspace.collapse")} onClick={onClose}><PanelRightClose size={18} /></Button>
     </header>
-    <TabsList className="artifact-tabs" aria-label={t("workspace.selectArtifact")}>
-      {tabs.map(item => <TabsTrigger key={item.id} value={item.id} asChild><Button>{item.label}</Button></TabsTrigger>)}
+    <TabsList className="flex shrink-0 gap-2 overflow-x-auto border-b border-line bg-rail/70 px-3.5 py-2.5" aria-label={t("workspace.selectArtifact")}>
+      {tabs.map(item => (
+        <TabsTrigger key={item.id} value={item.id} asChild>
+          <button
+            type="button"
+            className="group flex min-w-[128px] max-w-[200px] shrink-0 flex-col gap-0.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-left transition-[border-color,background-color,transform] duration-150 ease-[var(--ease-out)] hover:border-line-strong active:scale-[0.98] data-[state=active]:border-accent data-[state=active]:bg-accent-soft"
+          >
+            <span className="flex w-full items-center justify-between gap-2 text-[11px] font-semibold text-ink">
+              <span className="truncate">{item.label}</span>
+              <span className="shrink-0 font-mono text-[10px] font-medium text-muted group-data-[state=active]:text-accent-ink">V{item.version}</span>
+            </span>
+            <span className="w-full truncate text-[11px] text-muted">{item.title}</span>
+          </button>
+        </TabsTrigger>
+      ))}
     </TabsList>
     <ArtifactPanel key={`${current.id}:${current.version}`} {...props} currentLabel={currentLabel} artifactLabels={artifactLabels} />
   </aside></Tabs>;
@@ -211,13 +229,24 @@ function ArtifactPanel({
                 : "";
               setSelectedExcerpt(text);
             }}
+            onTouchEnd={() => {
+              if (historical) return;
+              window.setTimeout(() => {
+                const selection = window.getSelection();
+                const text = selection?.anchorNode && selection.focusNode &&
+                  selection.anchorNode.parentElement?.closest(".draft-body") && selection.focusNode.parentElement?.closest(".draft-body")
+                  ? selection.toString().trim()
+                  : "";
+                setSelectedExcerpt(text);
+              }, 60);
+            }}
           >
             <p>{current.data.body}</p>
           </div>
         )}
         {!historical && selectedExcerpt && !showDiff && (
-          <div className="my-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-line-strong bg-elevated/80 px-3 py-2 text-xs" role="toolbar" aria-label={t("workspace.selectionToolbarAria")}>
-            <span className="flex items-center gap-1 text-muted max-w-[180px] truncate">
+          <div className="zomeli-pop-in my-2.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-accent/40 bg-elevated/95 px-3 py-2 text-xs shadow-[0_10px_28px_var(--shadow)]" role="toolbar" aria-label={t("workspace.selectionToolbarAria")}>
+            <span className="flex max-w-[180px] items-center gap-1 truncate text-accent-ink">
               <Sparkles size={12} className="shrink-0" aria-hidden="true" />
               “{selectedExcerpt}”
             </span>
@@ -229,7 +258,7 @@ function ArtifactPanel({
               <button
                 key={preset.label}
                 type="button"
-                className="rounded-full border border-line bg-surface px-2.5 py-0.5 text-ink hover:border-line-strong hover:bg-elevated cursor-pointer"
+                className="min-h-7 cursor-pointer rounded-full border border-line bg-surface px-3 py-1 text-ink transition-colors hover:border-accent hover:bg-accent-soft"
                 onClick={() => {
                   targetField("body", `${current.data.title} · ${t("workspace.selectionSuffix")}`, { excerpt: selectedExcerpt, text: preset.prompt });
                   setSelectedExcerpt("");
@@ -240,7 +269,7 @@ function ArtifactPanel({
             ))}
             <button
               type="button"
-              className="rounded-full border border-line bg-surface px-2.5 py-0.5 text-muted hover:text-ink cursor-pointer"
+              className="min-h-7 cursor-pointer rounded-full border border-line bg-surface px-3 py-1 text-muted transition-colors hover:border-line-strong hover:text-ink"
               onClick={() => {
                 targetField("body", `${current.data.title} · ${t("workspace.selectionSuffix")}`, { excerpt: selectedExcerpt });
                 setSelectedExcerpt("");
@@ -251,7 +280,7 @@ function ArtifactPanel({
             <button
               type="button"
               aria-label={t("workspace.closeSelectionToolbar")}
-              className="ml-auto text-muted hover:text-ink cursor-pointer"
+              className="ml-auto inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted hover:bg-surface hover:text-ink"
               onClick={() => setSelectedExcerpt("")}
             >
               <X size={13} />

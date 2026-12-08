@@ -15,7 +15,7 @@ export function DropdownMenuContent({ className, ...props }: ComponentProps<type
         sideOffset={4}
         collisionPadding={8}
         className={cn(
-          "z-30 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[142px] overflow-auto rounded-[10px] border border-line bg-surface p-[5px] text-text shadow-[0_8px_24px_var(--shadow)]",
+          "zomeli-popover z-30 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[142px] overflow-auto rounded-[10px] border border-line bg-surface p-[5px] text-text shadow-[0_8px_24px_var(--shadow)]",
           className,
         )}
         {...props}
