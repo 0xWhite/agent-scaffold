@@ -1,7 +1,15 @@
 export type Account = { id: string; email: string; role: "user" | "admin"; balance: number };
 export type LedgerEntry = { amount: number; reason: string; note?: string; execution_id: string | null; created_at: string };
 export type Points = { balance: number; price: number; entries: LedgerEntry[] };
-export type PackageTerms = { name: string; description: string; points: number; duration_days: number; active: boolean };
+export type PackageTerms = {
+  name: string;
+  name_en?: string;
+  description: string;
+  description_en?: string;
+  points: number;
+  duration_days: number;
+  active: boolean;
+};
 export type PackagePlan = PackageTerms & { id: string };
 export type PackageGrant = {
   id: string; plan_id: string; plan_name: string; points: number; available: number;
@@ -607,8 +615,11 @@ export type AgentSkill = {
   scope: "builtin" | "global" | "restricted" | "personal";
   readonly: boolean;
   name: string;
+  name_en?: string;
   description: string;
+  description_en?: string;
   category: string;
+  category_en?: string;
   content: string;
   enabled: boolean;
   file_count?: number;

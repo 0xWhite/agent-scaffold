@@ -1,10 +1,14 @@
 from datetime import timedelta
+import json
+import re
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, desc, func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
-from ..ai_settings import SLOTS, active_settings, assignment, defaults
+from ..ai_settings import SLOTS, active_settings, assignment, bind, defaults
 from ..auth import create_admin, principal, validate_email, validate_password
 from ..common import asset_file_response, authorize_admin, timestamp
 from ..contracts import (
@@ -36,10 +40,18 @@ from ..db import (
 )
 from ..observability import summarize_traces, trace_json
 from ..packages import activate_package, active_grant, adjust_quota, grant_json, plan_json
-from ..provider_catalog import effective_provider_specs, resolve_slot_spec
+from ..provider_catalog import effective_provider_specs, resolve_slot_spec, runtime_text_provider
+from ..providers import Model
 from ..store import ACTIVE, execution_json, revision_json
 from ..worker_context import creative_messages
 from .auth import account, record
+
+
+class AdminTranslateRequest(BaseModel):
+    fields: dict[str, str] = Field(min_length=1, max_length=10)
+    source_lang: Literal["zh", "en"] = "zh"
+    target_lang: Literal["zh", "en"] = "en"
+    context: str = Field(default="", max_length=200)
 
 
 def admin_execution_row(row, email):
@@ -269,7 +281,7 @@ def admin_router(scoped_db, worker=None):
                 for row in rows
             ]
         if collection == "package-plans":
-            return [plan_json(plan) for plan in db.scalars(
+            return [plan_json(plan, include_i18n=True) for plan in db.scalars(
                 select(PackagePlan).order_by(PackagePlan.points, PackagePlan.created_at, PackagePlan.id)
             )]
         if collection == "users":
@@ -447,7 +459,7 @@ def admin_router(scoped_db, worker=None):
         row = PackagePlan(**body.model_dump())
         db.add(row)
         db.commit()
-        return plan_json(row)
+        return plan_json(row, include_i18n=True)
 
     @router.put("/package-plans/{key}")
     def update_package_plan(key: Id, body: PackagePlanInput, request: Request, db=scoped_db):
@@ -458,7 +470,7 @@ def admin_router(scoped_db, worker=None):
         for field, value in body.model_dump().items():
             setattr(row, field, value)
         db.commit()
-        return plan_json(row)
+        return plan_json(row, include_i18n=True)
 
     @router.patch("/users/{key}")
     def update_user(key: Id, body: UserUpdate, request: Request, db=scoped_db):
@@ -551,5 +563,63 @@ def admin_router(scoped_db, worker=None):
         row.active = body.active
         db.commit()
         return {"id": row.id, "email": row.email, "active": row.active, "created_at": timestamp(row.created_at)}
+
+    @router.post("/translate")
+    async def admin_translate(body: AdminTranslateRequest, request: Request, db=scoped_db):
+        principal(db, request, "admin")
+        cleaned = {
+            k: v.strip()[:1000]
+            for k, v in body.fields.items()
+            if isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
+        }
+        if not cleaned:
+            raise HTTPException(422, "请先填写需要翻译的源文案")
+        if body.source_lang == body.target_lang:
+            return {"translations": cleaned}
+        if worker is None:
+            raise HTTPException(409, "尚未配置可用的文本模型，无法自动翻译")
+        settings = active_settings(db)
+        provider = runtime_text_provider(db, worker, settings, slot="chat")
+        if not isinstance(provider, Model):
+            raise HTTPException(409, "尚未配置可用的文本模型，请先在「模型配置」中配置文本模型")
+        model = bind(settings, "chat", provider)
+        if not model.url or not model.key or not str(model.url).startswith(("http://", "https://")):
+            raise HTTPException(409, "尚未配置可用的文本模型，请先在「供应商与模型」中配置文本供应商")
+        target_name = "natural, concise English UI copy" if body.target_lang == "en" else "自然简洁的简体中文界面文案"
+        ctx_line = f"\nDomain context: {body.context.strip()}" if body.context.strip() else ""
+        system = (
+            f"You are a professional UI localization translator. Translate every value in the input JSON object into {target_name}.{ctx_line}\n"
+            "Rules:\n"
+            "- Return ONLY a valid JSON object with the exact same keys as the input (no markdown code fences, no explanations).\n"
+            "- Keep names/labels crisp and idiomatic for a SaaS AI product UI.\n"
+            "- Preserve numbers, brand names, and technical terms."
+        )
+        try:
+            turn = await model.chat_with_tools(
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": json.dumps(cleaned, ensure_ascii=False)},
+                ],
+                [],
+                step_name="admin_translate",
+            )
+            raw = (turn.content or "").strip()
+            if raw.startswith("```"):
+                raw = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", raw).strip()
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                raise ValueError("Non-object JSON response")
+            translations = {
+                k: str(parsed.get(k) or "").strip()
+                for k in cleaned
+                if isinstance(parsed.get(k), str) and parsed.get(k).strip()
+            }
+            if not translations:
+                raise ValueError("Empty translations")
+            return {"translations": translations}
+        except HTTPException:
+            raise
+        except Exception as exc:  # noqa: BLE001 - Surface clean translation error to admin UI.
+            raise HTTPException(502, f"自动翻译失败，请稍后重试或手动填写（{str(exc)[:80]}）") from None
 
     return router

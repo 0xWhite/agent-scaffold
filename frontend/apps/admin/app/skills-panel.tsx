@@ -9,8 +9,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 type SkillFormValues = {
   key?: string;
   name: string;
+  name_en: string;
   category: string;
+  category_en: string;
   description: string;
+  description_en: string;
   content: string;
   scope: "global" | "restricted";
   user_ids: string[];
@@ -68,8 +71,11 @@ export function SkillsPanel() {
     form.setFieldsValue({
       key: "",
       name: "",
+      name_en: "",
       category: "通用",
+      category_en: "General",
       description: "",
+      description_en: "",
       content: "",
       scope: "global",
       user_ids: [],
@@ -84,8 +90,11 @@ export function SkillsPanel() {
     form.setFieldsValue({
       key: row.key ?? "",
       name: row.name,
+      name_en: row.name_en ?? "",
       category: row.category,
+      category_en: row.category_en ?? "",
       description: row.description,
+      description_en: row.description_en ?? "",
       content: row.content,
       scope: row.scope === "restricted" ? "restricted" : "global",
       user_ids: (row.granted_users ?? []).map(u => u.id),
@@ -121,17 +130,28 @@ export function SkillsPanel() {
     if (!genPrompt.trim()) return;
     setGenerating(true);
     try {
-      const draft = await api<{ name: string; category: string; description: string; content: string }>(
+      const draft = await api<{
+        name: string;
+        name_en?: string;
+        category: string;
+        category_en?: string;
+        description: string;
+        description_en?: string;
+        content: string;
+      }>(
         "/admin/skills/generate",
         json("POST", { prompt: genPrompt.trim() }),
       );
       form.setFieldsValue({
         name: draft.name,
+        name_en: draft.name_en || "",
         category: draft.category || "通用",
+        category_en: draft.category_en || "General",
         description: draft.description || "",
+        description_en: draft.description_en || "",
         content: draft.content,
       });
-      toast.success("已生成技能草稿，请检查后保存");
+      toast.success("已生成技能草稿，请检查中英文信息后保存");
     } catch (cause) {
       toast.error(getErrorMessage(cause, "AI 生成草稿失败"));
     } finally {
@@ -158,8 +178,11 @@ export function SkillsPanel() {
       if (editing) {
         await api<AgentSkill>(`/admin/skills/${editing.id}`, json("PATCH", {
           name: values.name,
+          name_en: values.name_en,
           category: values.category,
+          category_en: values.category_en,
           description: values.description,
+          description_en: values.description_en,
           content: values.content,
           scope: values.scope,
           user_ids: values.scope === "restricted" ? (values.user_ids ?? []) : [],
@@ -170,8 +193,11 @@ export function SkillsPanel() {
         await api<AgentSkill>("/admin/skills", json("POST", {
           key: values.key?.trim() || undefined,
           name: values.name,
+          name_en: values.name_en,
           category: values.category,
+          category_en: values.category_en,
           description: values.description,
+          description_en: values.description_en,
           content: values.content,
           scope: values.scope,
           user_ids: values.scope === "restricted" ? (values.user_ids ?? []) : [],
@@ -209,13 +235,14 @@ export function SkillsPanel() {
 
   const columns: ColumnsType<AgentSkill> = [
     {
-      title: "技能名称",
+      title: "技能名称（中 / 英）",
       dataIndex: "name",
-      width: 190,
+      width: 210,
       render: (name, row) => (
         <Space orientation="vertical" size={2}>
           <Typography.Text strong>{name}</Typography.Text>
-          {row.key && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.key}</Typography.Text>}
+          {row.name_en && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.name_en}</Typography.Text>}
+          {row.key && <Typography.Text type="secondary" style={{ fontSize: 11 }}>{row.key}</Typography.Text>}
         </Space>
       ),
     },
@@ -229,7 +256,17 @@ export function SkillsPanel() {
           ? <Tag color="orange">指定用户 ({row.granted_users?.length ?? 0})</Tag>
           : <Tag color="purple">全员共享</Tag>,
     },
-    { title: "分类", dataIndex: "category", width: 100, render: v => <Tag>{v}</Tag> },
+    {
+      title: "分类",
+      dataIndex: "category",
+      width: 120,
+      render: (v, row) => (
+        <Space orientation="vertical" size={2}>
+          <Tag>{v}</Tag>
+          {row.category_en && <Typography.Text type="secondary" style={{ fontSize: 11 }}>{row.category_en}</Typography.Text>}
+        </Space>
+      ),
+    },
     {
       title: "技能包",
       dataIndex: "file_count",
@@ -242,7 +279,17 @@ export function SkillsPanel() {
         <Typography.Text type="secondary">单文件</Typography.Text>
       ),
     },
-    { title: "简介", dataIndex: "description", ellipsis: true, render: v => v || "—" },
+    {
+      title: "简介（中 / 英）",
+      dataIndex: "description",
+      ellipsis: true,
+      render: (v, row) => (
+        <Space orientation="vertical" size={2}>
+          <Typography.Text>{v || "—"}</Typography.Text>
+          {row.description_en && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.description_en}</Typography.Text>}
+        </Space>
+      ),
+    },
     {
       title: "状态",
       dataIndex: "enabled",
@@ -327,11 +374,19 @@ export function SkillsPanel() {
             </Form.Item>
           )}
           <Space style={{ display: "flex" }} size={12}>
-            <Form.Item name="name" label="技能名称" rules={[{ required: true, message: "请输入技能名称" }]} style={{ flex: 2 }}>
-              <Input maxLength={80} />
+            <Form.Item name="name" label="技能名称（中文）" rules={[{ required: true, whitespace: true, message: "请输入中文技能名称" }]} style={{ flex: 1 }}>
+              <Input maxLength={80} placeholder="如：小红书爆款标题" />
             </Form.Item>
-            <Form.Item name="category" label="分类" rules={[{ required: true }]} style={{ flex: 1 }}>
-              <Input maxLength={40} />
+            <Form.Item name="name_en" label="技能名称（English）" rules={[{ required: true, whitespace: true, message: "请输入英文技能名称" }]} style={{ flex: 1 }}>
+              <Input maxLength={80} placeholder="e.g. Viral Headline Writer" />
+            </Form.Item>
+          </Space>
+          <Space style={{ display: "flex" }} size={12}>
+            <Form.Item name="category" label="分类（中文）" rules={[{ required: true, whitespace: true, message: "请输入中文分类" }]} style={{ flex: 1 }}>
+              <Input maxLength={40} placeholder="如：文案" />
+            </Form.Item>
+            <Form.Item name="category_en" label="分类（English）" rules={[{ required: true, whitespace: true, message: "请输入英文分类" }]} style={{ flex: 1 }}>
+              <Input maxLength={40} placeholder="e.g. Copywriting" />
             </Form.Item>
           </Space>
           <Form.Item name="scope" label="可见范围">
@@ -352,8 +407,11 @@ export function SkillsPanel() {
               />
             </Form.Item>
           )}
-          <Form.Item name="description" label="简介">
-            <Input maxLength={300} />
+          <Form.Item name="description" label="简介（中文）" rules={[{ required: true, whitespace: true, message: "请输入中文简介" }]}>
+            <Input maxLength={300} placeholder="一句话说明适用场景" />
+          </Form.Item>
+          <Form.Item name="description_en" label="简介（English）" rules={[{ required: true, whitespace: true, message: "请输入英文简介" }]}>
+            <Input maxLength={300} placeholder="One-sentence English description" />
           </Form.Item>
           <Form.Item name="content" label="技能规范（Markdown）" rules={[{ required: true, message: "请输入技能内容" }]}>
             <Input.TextArea rows={8} maxLength={20000} />

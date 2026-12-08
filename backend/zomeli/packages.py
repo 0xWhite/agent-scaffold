@@ -5,6 +5,7 @@ from sqlalchemy import select, update
 
 from .common import timestamp
 from .db import Ledger, PackageGrant, PackagePlan, PackageReservation, QuotaOperation, User, now
+from .i18n import Locale
 
 
 def active_grant(db, user_id, at=None, *, lock=False):
@@ -16,15 +17,33 @@ def package_points(grant):
     return grant.remaining - grant.reserved if grant else 0
 
 
-def plan_json(plan):
-    return {key: getattr(plan, key) for key in ("id", "name", "description", "points", "duration_days", "active")}
+def plan_json(plan, *, locale: Locale = "zh", include_i18n: bool = False):
+    name_en = getattr(plan, "name_en", "") or ""
+    description_en = getattr(plan, "description_en", "") or ""
+    data = {
+        "id": plan.id,
+        "name": (name_en or plan.name) if (not include_i18n and locale == "en") else plan.name,
+        "description": (description_en or plan.description) if (not include_i18n and locale == "en") else plan.description,
+        "points": plan.points,
+        "duration_days": plan.duration_days,
+        "active": plan.active,
+    }
+    if include_i18n:
+        data["name_en"] = name_en
+        data["description_en"] = description_en
+    return data
 
 
-def grant_json(grant, at):
+def grant_json(grant, at, *, plan=None, locale: Locale = "zh"):
+    plan_name = grant.plan_name
+    if locale == "en" and plan is not None:
+        name_en = (getattr(plan, "name_en", "") or "").strip()
+        if name_en:
+            plan_name = name_en
     return {
         "id": grant.id,
         "plan_id": grant.plan_id,
-        "plan_name": grant.plan_name,
+        "plan_name": plan_name,
         "points": grant.points,
         "available": package_points(grant) if grant.expires_at > at else 0,
         "created_at": timestamp(grant.created_at),

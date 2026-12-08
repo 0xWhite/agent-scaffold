@@ -14,6 +14,7 @@ from ...ai_settings import active_settings, bind
 from ...auth import principal
 from ...common import timestamp
 from ...db import AgentSkill, AgentSkillFile, AgentSkillGrant, User, now
+from ...i18n import Locale, request_locale
 from ...provider_catalog import runtime_text_provider
 from ...providers import Model
 from ..registry import AgentModule, ModuleContext, ToolBuildContext
@@ -32,8 +33,11 @@ _MAX_SKILL_FILE_READ_CHARS = 8000
 
 class SkillCreate(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    name_en: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+    description_en: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
     category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)] = "通用"
+    category_en: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] = ""
     content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)]
     key: str | None = Field(default=None, max_length=64)
     enabled: bool = True
@@ -46,8 +50,11 @@ class AdminSkillCreate(SkillCreate):
 
 class SkillUpdate(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = None
+    name_en: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = None
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] | None = None
+    description_en: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] | None = None
     category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)] | None = None
+    category_en: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
     content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)] | None = None
     enabled: bool | None = None
 
@@ -81,15 +88,18 @@ class CreateSkillArgs(BaseModel):
     content: str = Field(min_length=10, max_length=20000, description="结构化 Markdown 执行规范")
 
 
-def _builtin_json(item: dict[str, str]) -> dict[str, Any]:
-    return {
+def _builtin_json(item: dict[str, str], *, locale: Locale = "zh", include_i18n: bool = False) -> dict[str, Any]:
+    name_en = item.get("name_en", "")
+    description_en = item.get("description_en", "")
+    category_en = item.get("category_en", "")
+    data: dict[str, Any] = {
         "id": item["id"],
         "key": item.get("key"),
         "scope": "builtin",
         "readonly": True,
-        "name": item["name"],
-        "description": item.get("description", ""),
-        "category": item.get("category", "通用"),
+        "name": (name_en or item["name"]) if (not include_i18n and locale == "en") else item["name"],
+        "description": (description_en or item.get("description", "")) if (not include_i18n and locale == "en") else item.get("description", ""),
+        "category": (category_en or item.get("category", "通用")) if (not include_i18n and locale == "en") else item.get("category", "通用"),
         "content": item["content"],
         "enabled": True,
         "file_count": 0,
@@ -97,6 +107,11 @@ def _builtin_json(item: dict[str, str]) -> dict[str, Any]:
         "created_at": None,
         "updated_at": None,
     }
+    if include_i18n:
+        data["name_en"] = name_en
+        data["description_en"] = description_en
+        data["category_en"] = category_en
+    return data
 
 
 def _skill_json(
@@ -105,16 +120,22 @@ def _skill_json(
     viewer_user_id: str | None = None,
     file_count: int = 0,
     granted_users: list[dict[str, str]] | None = None,
+    locale: Locale = "zh",
+    include_i18n: bool = False,
 ) -> dict[str, Any]:
     readonly = viewer_user_id is not None and (row.scope != "personal" or row.user_id != viewer_user_id)
-    return {
+    name_en = getattr(row, "name_en", "") or ""
+    description_en = getattr(row, "description_en", "") or ""
+    category_en = getattr(row, "category_en", "") or ""
+    use_en = not include_i18n and locale == "en"
+    data: dict[str, Any] = {
         "id": row.id,
         "key": row.key,
         "scope": row.scope,
         "readonly": readonly,
-        "name": row.name,
-        "description": row.description,
-        "category": row.category,
+        "name": (name_en or row.name) if use_en else row.name,
+        "description": (description_en or row.description) if use_en else row.description,
+        "category": (category_en or row.category) if use_en else row.category,
         "content": row.content,
         "enabled": row.enabled,
         "file_count": file_count,
@@ -122,6 +143,11 @@ def _skill_json(
         "created_at": timestamp(row.created_at),
         "updated_at": timestamp(row.updated_at),
     }
+    if include_i18n:
+        data["name_en"] = name_en
+        data["description_en"] = description_en
+        data["category_en"] = category_en
+    return data
 
 
 def _file_counts_map(db, skill_ids: list[str]) -> dict[str, int]:
@@ -219,15 +245,22 @@ class SkillModule(AgentModule):
         self._builtins: tuple[dict[str, str], ...] = tuple(builtin_skills)
         self._builtin_map: dict[str, dict[str, str]] = {item["id"]: item for item in self._builtins}
 
-    def _list_visible_skills(self, db, user_id: str, *, include_disabled_personal: bool = False) -> list[dict[str, Any]]:
-        items = [_builtin_json(item) for item in self._builtins]
+    def _list_visible_skills(
+        self,
+        db,
+        user_id: str,
+        *,
+        include_disabled_personal: bool = False,
+        locale: Locale = "zh",
+    ) -> list[dict[str, Any]]:
+        items = [_builtin_json(item, locale=locale) for item in self._builtins]
         rows = db.scalars(
             select(AgentSkill)
             .where(_visible_to_user_clause(user_id, include_disabled_personal=include_disabled_personal))
             .order_by(AgentSkill.scope.asc(), AgentSkill.updated_at.desc(), AgentSkill.id.desc())
         ).all()
         counts = _file_counts_map(db, [r.id for r in rows])
-        items.extend(_skill_json(row, viewer_user_id=user_id, file_count=counts.get(row.id, 0)) for row in rows)
+        items.extend(_skill_json(row, viewer_user_id=user_id, file_count=counts.get(row.id, 0), locale=locale) for row in rows)
         return items
 
     def _find_visible_skill(self, db, user_id: str, skill_id: str) -> dict[str, Any] | None:
@@ -281,7 +314,7 @@ class SkillModule(AgentModule):
         @router.get("/api/skills")
         def get_user_skills(request: Request, db=scoped_db):
             user = principal(db, request)
-            return self._list_visible_skills(db, user.id, include_disabled_personal=True)
+            return self._list_visible_skills(db, user.id, include_disabled_personal=True, locale=request_locale(request))
 
         @router.post("/api/skills", status_code=201)
         def create_personal_skill(body: SkillCreate, request: Request, db=scoped_db):
@@ -438,7 +471,7 @@ class SkillModule(AgentModule):
         @router.get("/api/admin/skills")
         def admin_list_skills(request: Request, db=scoped_db):
             principal(db, request, "admin")
-            items = [_builtin_json(item) for item in self._builtins]
+            items = [_builtin_json(item, include_i18n=True) for item in self._builtins]
             rows = db.scalars(
                 select(AgentSkill)
                 .where(AgentSkill.scope.in_(("global", "restricted")))
@@ -448,7 +481,7 @@ class SkillModule(AgentModule):
             counts = _file_counts_map(db, ids)
             grants = _grants_map(db, ids)
             items.extend(
-                _skill_json(row, file_count=counts.get(row.id, 0), granted_users=grants.get(row.id, []))
+                _skill_json(row, file_count=counts.get(row.id, 0), granted_users=grants.get(row.id, []), include_i18n=True)
                 for row in rows
             )
             return items
@@ -470,8 +503,11 @@ class SkillModule(AgentModule):
                 scope=body.scope,
                 created_by_admin_id=admin.id,
                 name=body.name,
+                name_en=body.name_en,
                 description=body.description,
+                description_en=body.description_en,
                 category=body.category,
+                category_en=body.category_en,
                 content=body.content,
                 enabled=body.enabled,
                 created_at=at,
@@ -482,7 +518,7 @@ class SkillModule(AgentModule):
             granted = _sync_grants(db, row.id, body.user_ids) if body.scope == "restricted" else []
             db.commit()
             db.refresh(row)
-            return _skill_json(row, file_count=0, granted_users=granted)
+            return _skill_json(row, file_count=0, granted_users=granted, include_i18n=True)
 
         @router.post("/api/admin/skills/import", status_code=201)
         async def admin_import_skill(
@@ -565,10 +601,16 @@ class SkillModule(AgentModule):
                 raise HTTPException(404, "找不到平台技能")
             if body.name is not None:
                 row.name = body.name
+            if body.name_en is not None:
+                row.name_en = body.name_en
             if body.description is not None:
                 row.description = body.description
+            if body.description_en is not None:
+                row.description_en = body.description_en
             if body.category is not None:
                 row.category = body.category
+            if body.category_en is not None:
+                row.category_en = body.category_en
             if body.content is not None:
                 row.content = body.content
             if body.enabled is not None:
@@ -584,7 +626,7 @@ class SkillModule(AgentModule):
             db.refresh(row)
             cnt = db.scalar(select(func.count(AgentSkillFile.id)).where(AgentSkillFile.skill_id == row.id)) or 0
             granted = _grants_map(db, [row.id]).get(row.id, [])
-            return _skill_json(row, file_count=int(cnt), granted_users=granted)
+            return _skill_json(row, file_count=int(cnt), granted_users=granted, include_i18n=True)
 
         @router.delete("/api/admin/skills/{skill_id}", status_code=204)
         def admin_delete_skill(skill_id: str, request: Request, db=scoped_db):

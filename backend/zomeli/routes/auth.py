@@ -5,6 +5,7 @@ from ..auth import LoginRateLimiter, principal, sign_in, sign_out
 from ..common import timestamp
 from ..contracts import Credentials
 from ..db import Ledger, PackagePlan, QuotaOperation, User, now
+from ..i18n import request_locale
 from ..packages import active_grant, grant_json, package_points, plan_json
 
 
@@ -72,15 +73,17 @@ def auth_router(scoped_db, *, secure: bool, price: int, product, login_limiter: 
     @router.get("/api/packages")
     def packages(request: Request, db=scoped_db):
         user = principal(db, request)
+        locale = request_locale(request)
         at = now()
         grant = active_grant(db, user.id, at)
+        current_plan = db.get(PackagePlan, grant.plan_id) if grant else None
         plans = db.scalars(
             select(PackagePlan).where(PackagePlan.active.is_(True))
             .order_by(PackagePlan.points, PackagePlan.created_at, PackagePlan.id)
         )
         return {
-            "plans": [plan_json(plan) for plan in plans],
-            "current": grant_json(grant, at) if grant else None,
+            "plans": [plan_json(plan, locale=locale) for plan in plans],
+            "current": grant_json(grant, at, plan=current_plan, locale=locale) if grant else None,
             "permanent_points": user.balance - user.reserved,
         }
 

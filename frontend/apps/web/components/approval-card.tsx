@@ -129,13 +129,17 @@ function AskUserInputCard({
 }
 
 const RATIOS = ["3:4", "9:16", "1:1", "4:3", "16:9"] as const;
-const DEFAULT_SLIDE_LABELS = ["封面", "步骤一", "步骤二", "步骤三", "总结"] as const;
-const SLIDE_MARKER_RE = /(?:^|[\n。！？!?；;]\s*)((?:候选|方案|版本|分镜|镜头|步骤|图|第)\s*[一二三四五1-5]\s*(?:张|页|图|步|个)?|封面|总结|结尾|对比总结|细节特写|使用场景)\s*[：:]\s*/g;
+const SLIDE_MARKER_RE = /(?:^|[\n。！？!?；;]\s*)((?:候选|方案|版本|分镜|镜头|步骤|图|第)\s*[一二三四五1-5]\s*(?:张|页|图|步|个)?|封面|总结|结尾|对比总结|细节特写|使用场景|(?:Slide|Step|Option|Cover)\s*[1-5]?)\s*[：:]\s*/gi;
 
 type SlideDraft = { label: string; prompt: string };
 type ClipDraft = { label: string; prompt: string; video_seconds: number };
 
-function splitPromptSlides(text: string, maxCount: number): { style: string; slides: SlideDraft[] } {
+function splitPromptSlides(
+  text: string,
+  maxCount: number,
+  defaultLabels: readonly string[],
+  fallbackLabel: (index: number) => string,
+): { style: string; slides: SlideDraft[] } {
   if (!text) return { style: "", slides: [] };
   const matches = Array.from(text.matchAll(SLIDE_MARKER_RE));
   if (matches.length < 2) return { style: "", slides: [] };
@@ -149,7 +153,7 @@ function splitPromptSlides(text: string, maxCount: number): { style: string; sli
     const body = text.slice(start, end).trim();
     if (!body) continue;
     slides.push({
-      label: (cur[1] || "").replace(/\s+/g, "").slice(0, 24) || (DEFAULT_SLIDE_LABELS[i] ?? `第 ${i + 1} 页`),
+      label: (cur[1] || "").replace(/\s+/g, "").slice(0, 24) || (defaultLabels[i] ?? fallbackLabel(i + 1)),
       prompt: body.slice(0, 1500),
     });
   }
@@ -181,7 +185,7 @@ function MediaConfirmCard({
   const initialRatio = typeof raw.media_ratio === "string" ? raw.media_ratio : isVideo ? "9:16" : "3:4";
   const initialMode = raw.mode === "candidates" ? "candidates" : "series";
   const parsedFallback = isCovers && (!Array.isArray(raw.slides) || raw.slides.length === 0)
-    ? splitPromptSlides(initialPrompt, initialCount)
+    ? splitPromptSlides(initialPrompt, initialCount, defaultSlideLabels, n => t("approval.slidePageN", { n }))
     : { style: "", slides: [] };
   const initialStyle = (typeof raw.style_guide === "string" && raw.style_guide.trim())
     ? raw.style_guide

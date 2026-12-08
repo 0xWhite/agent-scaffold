@@ -10,6 +10,7 @@ from sqlalchemy import select
 from ...auth import principal
 from ...common import timestamp
 from ...db import ExecutionApproval, now
+from ...i18n import request_locale, translate_progress
 from ...store import append_event, get_execution
 from ..registry import AgentModule, ModuleContext
 
@@ -90,6 +91,12 @@ class HitlModule(AgentModule):
             approval.resolved_at = at
 
             resolved_args = approval.approved_arguments if isinstance(approval.approved_arguments, dict) else {}
+            exec_locale = (
+                "en"
+                if (isinstance(execution.payload, dict) and execution.payload.get("locale") == "en")
+                or request_locale(request) == "en"
+                else "zh"
+            )
             if approval.tool_name == "ask_user_input":
                 resolved_label = "已提交你的选择" if body.decision == "approve" else "已跳过选项确认"
             elif approval.tool_name in {"generate_video", "generate_covers", "generate_image"}:
@@ -103,7 +110,7 @@ class HitlModule(AgentModule):
                 approval_id=approval.id,
                 tool_name=approval.tool_name,
                 decision=body.decision,
-                label=resolved_label,
+                label=translate_progress(resolved_label, exec_locale),
                 **(
                     {
                         "question": str(resolved_args.get("question") or ""),

@@ -39,7 +39,7 @@ from .db import (
     database,
     now,
 )
-from .i18n import request_locale, translate_error
+from .i18n import localize_event_data, request_locale, translate_error, translate_progress
 from .images import CoverImages
 from .library_materials import attach_material
 from .library_thumbnails import make_thumbnail
@@ -386,6 +386,7 @@ def create_app(
                 )
                 .order_by(ExecutionEvent.id)
             )
+            req_locale = request_locale(request)
             for ev in events:
                 data = ev.data if isinstance(ev.data, dict) else {}
                 if ev.kind == "todo_list" and isinstance(data.get("title"), str) and isinstance(data.get("items"), list):
@@ -410,14 +411,14 @@ def create_app(
                             seen_ids.add(str(it["id"]))
                             existing.append({
                                 "id": str(it["id"]),
-                                "title": str(it.get("title") or ""),
+                                "title": translate_progress(str(it.get("title") or ""), req_locale),
                                 "excerpt": str(it.get("excerpt") or ""),
-                                "source": str(it.get("source") or ""),
+                                "source": translate_progress(str(it.get("source") or ""), req_locale),
                                 **({"url": str(it["url"])} if it.get("url") else {}),
                             })
                 label = data.get("label")
                 if isinstance(label, str) and label.strip():
-                    step_item: dict = {"id": ev.id, "label": label.strip()}
+                    step_item: dict = {"id": ev.id, "label": translate_progress(label.strip(), req_locale)}
                     if isinstance(data.get("category"), str):
                         step_item["category"] = data["category"]
                     elif ev.kind in {"todo_list", "interactive_ui", "approval_required", "approval_resolved"}:
@@ -431,6 +432,8 @@ def create_app(
                     steps_by_exec.setdefault(ev.execution_id, []).append(step_item)
         execution_payload = execution_json(execution) if execution else None
         if execution and execution_payload is not None:
+            if isinstance(execution_payload.get("error"), str):
+                execution_payload["error"] = translate_error(execution_payload["error"], request_locale(request))
             if execution.status == "waiting_approval":
                 pending_approval = db.scalar(
                     select(ExecutionApproval)
@@ -617,6 +620,8 @@ def create_app(
                 )
                 return terminal, updates
 
+        stream_locale = request_locale(request)
+
         async def events():
             nonlocal cursor
             yield ": connected\n\n"
@@ -635,7 +640,8 @@ def create_app(
                     terminal, updates = await asyncio.to_thread(_poll_events, cursor)
                     for item in updates:
                         cursor = item.id
-                        yield f"id: {cursor}\nevent: {item.kind}\ndata: {json.dumps(item.data, ensure_ascii=False)}\n\n"
+                        payload_data = localize_event_data(item.kind, item.data, stream_locale)
+                        yield f"id: {cursor}\nevent: {item.kind}\ndata: {json.dumps(payload_data, ensure_ascii=False)}\n\n"
                     if terminal and len(updates) < 200:
                         while not stream_q.empty():
                             try:

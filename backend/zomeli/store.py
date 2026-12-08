@@ -19,6 +19,7 @@ from .db import (
     now,
     uid,
 )
+from .i18n import translate_progress
 from .packages import reserve_points, settle_points
 
 ACTIVE = {"queued", "running", "waiting_approval"}
@@ -233,7 +234,8 @@ def enqueue(db, conversation, user, turn, price, parent_id=None, *, local_reply=
                 conversation.title = turn.text[:40]
             db.add(Message(conversation_id=conversation.id, execution_id=key, role="user", content=turn.text))
         if local_reply is None:
-            append_event(db, key, "status", status="queued", label="已收到请求")
+            exec_locale = "en" if isinstance(payload, dict) and payload.get("locale") == "en" else "zh"
+            append_event(db, key, "status", status="queued", label=translate_progress("已收到请求", exec_locale))
         else:
             save_answer(db, row, local_reply)
             append_event(db, key, "message", content=local_reply)

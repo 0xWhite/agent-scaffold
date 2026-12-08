@@ -88,7 +88,9 @@ class MaterialSave(BaseModel):
 
 class PackagePlanInput(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    name_en: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+    description_en: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
     points: int = Field(strict=True, ge=1, le=10_000_000)
     duration_days: int = Field(strict=True, ge=1, le=3650)
     active: bool = True

@@ -228,8 +228,9 @@ async def generate_skill_draft(text_model: Any, prompt_text: str) -> dict[str, s
         system = (
             "你是一个专业的 Agent Skill 编排助手。请将用户的需求或资料整理为一个结构化的通用 Skill 技能包。\n"
             "必须严格输出合法 JSON（不要附加 Markdown 代码块），字段如下：\n"
-            '{"name": "简短技能名称（<=20字）", "category": "简短分类（<=10字）", '
-            '"description": "一句话说明适用场景（<=120字）", '
+            '{"name": "简短中文技能名称（<=20字）", "name_en": "Concise English skill name (<=40 chars)", '
+            '"category": "简短中文分类（<=10字）", "category_en": "Concise English category (<=20 chars)", '
+            '"description": "一句话中文说明适用场景（<=120字）", "description_en": "One-sentence English description (<=160 chars)", '
             '"content": "结构化 Markdown 执行规范（包含目标、执行步骤、约束边界、输出格式）"}'
         )
         try:
@@ -248,8 +249,11 @@ async def generate_skill_draft(text_model: Any, prompt_text: str) -> dict[str, s
             if isinstance(parsed, dict) and parsed.get("name") and parsed.get("content"):
                 return {
                     "name": str(parsed["name"]).strip()[:80],
+                    "name_en": str(parsed.get("name_en") or "").strip()[:80],
                     "category": str(parsed.get("category") or "通用").strip()[:40],
+                    "category_en": str(parsed.get("category_en") or "").strip()[:40],
                     "description": str(parsed.get("description") or "").strip()[:300],
+                    "description_en": str(parsed.get("description_en") or "").strip()[:300],
                     "content": str(parsed["content"]).strip()[:MAX_MAIN_CONTENT_CHARS],
                 }
         except Exception:  # noqa: BLE001 - Fall back gracefully when model output is non-JSON or unavailable.
@@ -260,7 +264,10 @@ async def generate_skill_draft(text_model: Any, prompt_text: str) -> dict[str, s
     title = first_line.lstrip("# ").strip()[:24] or "自定义技能"
     return {
         "name": title,
+        "name_en": "",
         "category": "通用",
+        "category_en": "General",
         "description": cleaned.replace("\n", " ")[:120],
+        "description_en": "",
         "content": f"# {title}\n\n## 目标与规则\n{cleaned[:MAX_MAIN_CONTENT_CHARS]}\n",
     }

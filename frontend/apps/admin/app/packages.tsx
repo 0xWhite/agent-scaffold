@@ -1,11 +1,12 @@
 "use client";
 
-import { api, json, type PackagePlan, type PackageTerms, type UserQuota } from "@zomeli/api";
-import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space, Spin, Switch, Table, Tag, Typography } from "antd";
+import { api, getErrorMessage, json, type PackagePlan, type PackageTerms, type UserQuota } from "@zomeli/api";
+import { TranslationOutlined } from "@ant-design/icons";
+import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space, Spin, Switch, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-const defaultTerms = { active: true, description: "", duration_days: 30 };
+const defaultTerms = { active: true, name: "", name_en: "", description: "", description_en: "", duration_days: 30 };
 const maxPoints = 10_000_000;
 const signed = (amount: number) => amount > 0 ? `+${amount}` : String(amount);
 const requiredText = { required: true, whitespace: true };
@@ -18,6 +19,9 @@ export function PackageCatalog() {
   const [formError, setFormError] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [planForm] = Form.useForm<PackageTerms>();
+  const [toast, contextHolder] = message.useMessage();
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError("");
@@ -37,7 +41,48 @@ export function PackageCatalog() {
     return () => controller.abort();
   }, [load]);
 
-  function open(plan: PackagePlan | "new") { setFormError(""); setEditing(plan); }
+  function open(plan: PackagePlan | "new") {
+    setFormError("");
+    setEditing(plan);
+    planForm.setFieldsValue(plan === "new" ? defaultTerms : {
+      name: plan.name,
+      name_en: plan.name_en ?? "",
+      description: plan.description ?? "",
+      description_en: plan.description_en ?? "",
+      points: plan.points,
+      duration_days: plan.duration_days,
+      active: plan.active,
+    });
+  }
+
+  async function translateToEnglish() {
+    const name = String(planForm.getFieldValue("name") ?? "").trim();
+    const description = String(planForm.getFieldValue("description") ?? "").trim();
+    const fields: Record<string, string> = {};
+    if (name) fields.name = name;
+    if (description) fields.description = description;
+    if (!Object.keys(fields).length) {
+      toast.warning("请先填写中文套餐名称或说明");
+      return;
+    }
+    setTranslating(true);
+    setFormError("");
+    try {
+      const res = await api<{ translations: Record<string, string> }>(
+        "/admin/translate",
+        json("POST", { fields, source_lang: "zh", target_lang: "en", context: "SaaS AI credit package plan name and description" }),
+      );
+      const patch: Partial<PackageTerms> = {};
+      if (res.translations.name) patch.name_en = res.translations.name;
+      if (res.translations.description) patch.description_en = res.translations.description;
+      planForm.setFieldsValue(patch);
+      toast.success("已自动翻译并填充英文内容");
+    } catch (cause) {
+      toast.error(getErrorMessage(cause, "自动翻译失败"));
+    } finally {
+      setTranslating(false);
+    }
+  }
 
   async function save(values: PackageTerms) {
     if (!editing || saving) return;
@@ -52,8 +97,32 @@ export function PackageCatalog() {
   }
 
   const columns: ColumnsType<PackagePlan> = [
-    { title: "套餐名称", dataIndex: "name", width: 180 },
-    { title: "说明", dataIndex: "description", ellipsis: true, render: value => value || "—" },
+    {
+      title: "套餐名称（中 / 英）",
+      dataIndex: "name",
+      width: 210,
+      render: (name, row) => (
+        <Space orientation="vertical" size={2}>
+          <Typography.Text strong>{name}</Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {row.name_en || "未填写英文名"}
+          </Typography.Text>
+        </Space>
+      ),
+    },
+    {
+      title: "说明（中 / 英）",
+      dataIndex: "description",
+      ellipsis: true,
+      render: (value, row) => (
+        <Space orientation="vertical" size={2}>
+          <Typography.Text>{value || "—"}</Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {row.description_en || "未填写英文说明"}
+          </Typography.Text>
+        </Space>
+      ),
+    },
     { title: "积分", dataIndex: "points", width: 100 },
     { title: "有效期", dataIndex: "duration_days", width: 110, render: days => `${days} 天` },
     { title: "状态", dataIndex: "active", width: 110, render: active => <Tag color={active ? "green" : "default"}>{active ? "已上架" : "已下架"}</Tag> },
@@ -61,18 +130,43 @@ export function PackageCatalog() {
   ];
 
   return <>
+    {contextHolder}
     <div className="admin-toolbar">
-      <Typography.Text type="secondary">套餐修改或下架不影响已开通的用户。</Typography.Text>
+      <Typography.Text type="secondary">套餐修改或下架不影响已开通的用户；中英文名称与说明将按用户界面语言自动展示。</Typography.Text>
       <Button type="primary" onClick={() => open("new")}>新建套餐</Button>
     </div>
     {error && <Alert type="error" showIcon title={error} action={<Button onClick={() => void load()}>重试</Button>} />}
-    <Table rowKey="id" columns={columns} dataSource={plans} loading={loading} pagination={{ pageSize: 20, showSizeChanger: false }} scroll={{ x: 735 }} />
-    <Modal title={editing === "new" ? "新建套餐" : "编辑套餐"} open={editing !== null} onCancel={() => { if (!saving) setEditing(null); }} footer={null} destroyOnHidden mask={{ closable: !saving }}>
-      {editing && <Form method="post" layout="vertical" key={editing === "new" ? "new" : editing.id} initialValues={editing === "new" ? defaultTerms : editing} onFinish={save}>
-        <Form.Item name="name" label="套餐名称" rules={[requiredText]}><Input maxLength={80} /></Form.Item>
-        <Form.Item name="description" label="套餐说明"><Input.TextArea maxLength={300} rows={2} /></Form.Item>
-        <Form.Item name="points" label="套餐积分" rules={[{ required: true, type: "integer", min: 1, max: maxPoints }]}><InputNumber min={1} max={maxPoints} precision={0} /></Form.Item>
-        <Form.Item name="duration_days" label="有效天数" rules={[{ required: true, type: "integer", min: 1, max: 3650 }]}><InputNumber min={1} max={3650} precision={0} /></Form.Item>
+    <Table rowKey="id" columns={columns} dataSource={plans} loading={loading} pagination={{ pageSize: 20, showSizeChanger: false }} scroll={{ x: 820 }} />
+    <Modal title={editing === "new" ? "新建套餐" : "编辑套餐"} open={editing !== null} onCancel={() => { if (!saving) setEditing(null); }} footer={null} width={600} destroyOnHidden mask={{ closable: !saving }}>
+      {editing && <Form form={planForm} method="post" layout="vertical" initialValues={editing === "new" ? defaultTerms : editing} onFinish={save}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>填写中文后可一键翻译为英文</Typography.Text>
+          <Button size="small" icon={<TranslationOutlined />} loading={translating} onClick={() => void translateToEnglish()}>
+            一键翻译为英文
+          </Button>
+        </div>
+        <Space style={{ display: "flex" }} size={12}>
+          <Form.Item name="name" label="套餐名称（中文）" rules={[{ ...requiredText, message: "请输入中文套餐名称" }]} style={{ flex: 1 }}>
+            <Input maxLength={80} placeholder="如：基础套餐" />
+          </Form.Item>
+          <Form.Item name="name_en" label="套餐名称（English）" rules={[{ ...requiredText, message: "请输入英文套餐名称" }]} style={{ flex: 1 }}>
+            <Input maxLength={80} placeholder="e.g. Basic Plan" />
+          </Form.Item>
+        </Space>
+        <Form.Item name="description" label="套餐说明（中文）" rules={[{ ...requiredText, message: "请输入中文套餐说明" }]}>
+          <Input.TextArea maxLength={300} rows={2} placeholder="如：适合初次探索 AI 创作" />
+        </Form.Item>
+        <Form.Item name="description_en" label="套餐说明（English）" rules={[{ ...requiredText, message: "请输入英文套餐说明" }]}>
+          <Input.TextArea maxLength={300} rows={2} placeholder="e.g. Great for getting started with AI content creation" />
+        </Form.Item>
+        <Space style={{ display: "flex" }} size={12}>
+          <Form.Item name="points" label="套餐积分" rules={[{ required: true, type: "integer", min: 1, max: maxPoints }]} style={{ flex: 1 }}>
+            <InputNumber min={1} max={maxPoints} precision={0} style={{ width: "100%" }} />
+          </Form.Item>
+          <Form.Item name="duration_days" label="有效天数" rules={[{ required: true, type: "integer", min: 1, max: 3650 }]} style={{ flex: 1 }}>
+            <InputNumber min={1} max={3650} precision={0} style={{ width: "100%" }} />
+          </Form.Item>
+        </Space>
         <Form.Item name="active" label="上架" valuePropName="checked"><Switch /></Form.Item>
         {formError && <Alert type="error" showIcon title={formError} />}
         <div className="admin-modal-actions"><Button disabled={saving} onClick={() => setEditing(null)}>取消</Button><Button type="primary" htmlType="submit" loading={saving}>保存套餐</Button></div>

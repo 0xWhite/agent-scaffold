@@ -136,8 +136,10 @@ class Worker:
                     .values(status="running", updated_at=now())
                 ).rowcount
                 if taken:
-                    if not db.get(Execution, key).video_task_id:
-                        append_event(db, key, "status", status="running", label="正在思考…")
+                    claimed_row = db.get(Execution, key)
+                    if claimed_row and not claimed_row.video_task_id:
+                        claimed_locale = "en" if isinstance(claimed_row.payload, dict) and claimed_row.payload.get("locale") == "en" else "zh"
+                        append_event(db, key, "status", status="running", label=translate_progress("正在思考…", claimed_locale))
                         notified.append(key)
                     claimed_key = key
         for item_id in notified:
@@ -260,6 +262,7 @@ class Worker:
                 .where(Execution.id == key, Execution.status == "running")
                 .values(status="waiting_approval", updated_at=at)
             )
+            exec_locale = "en" if exec_row and isinstance(exec_row.payload, dict) and exec_row.payload.get("locale") == "en" else "zh"
             if tool_call.name == "ask_user_input":
                 pause_label = f"等待你的选择：{str(args_dict.get('question') or '')[:40]}"
             elif tool_call.name == "generate_video":
@@ -275,7 +278,7 @@ class Worker:
                 key,
                 "approval_required",
                 approval=payload,
-                label=pause_label,
+                label=translate_progress(pause_label, exec_locale),
             )
         self.wakeup.notify_execution(key)
         return payload
@@ -495,15 +498,21 @@ class Worker:
                             for idx_src, src in enumerate(raw_sources[:8], start=1):
                                 if not isinstance(src, dict):
                                     continue
-                                title = str(src.get("document_title") or src.get("title") or f"来源 {idx_src}").strip()
+                                exec_locale = self._exec_locales.get(key, "zh")
+                                title = str(src.get("document_title") or src.get("title") or (f"Source {idx_src}" if exec_locale == "en" else f"来源 {idx_src}")).strip()
                                 excerpt = str(src.get("content") or src.get("excerpt") or "").strip()[:280]
                                 if not title and not excerpt:
                                     continue
+                                source_label = (
+                                    ("Knowledge Base" if category == "knowledge" else "Reference Notes")
+                                    if exec_locale == "en"
+                                    else ("知识库" if category == "knowledge" else "参考笔记")
+                                )
                                 citations_payload.append({
                                     "id": str(src.get("chunk_id") or src.get("id") or f"{tc.name}-{idx_src}"),
                                     "title": title,
                                     "excerpt": excerpt,
-                                    "source": "知识库" if category == "knowledge" else "参考笔记",
+                                    "source": source_label,
                                     **({"url": str(src["url"])} if src.get("url") else {}),
                                 })
                             if citations_payload:
@@ -573,7 +582,7 @@ class Worker:
                         return parsed, research_data
                     except ValueError:
                         pass
-                return Decision(action="reply", message=raw or "已完成处理。"), research_data
+                return Decision(action="reply", message=raw or translate_progress("已完成处理。", self._exec_locales.get(key, "zh"))), research_data
 
             messages.append({
                 "role": "assistant",
@@ -608,7 +617,7 @@ class Worker:
                 except ValueError:
                     pass
             return Decision(action="reply", message=raw), research_data
-        return Decision(action="reply", message="本轮工具调用步骤已达上限，请简化需求后重试。"), research_data
+        return Decision(action="reply", message=translate_progress("本轮工具调用步骤已达上限，请简化需求后重试。", self._exec_locales.get(key, "zh"))), research_data
 
     async def _process_with_tracer(self, key, tracer: ExecutionTracer):
         try:
@@ -626,7 +635,11 @@ class Worker:
             if exec_locale == "en":
                 context["locale"] = "en"
             if ideas := context.get("unavailable_idea_selection"):
-                message = f"刚才列了 {len(ideas)} 个方向。你想选哪一个？"
+                message = (
+                    f"I listed {len(ideas)} angles above. Which one would you like to pick?"
+                    if exec_locale == "en"
+                    else f"刚才列了 {len(ideas)} 个方向。你想选哪一个？"
+                )
                 await asyncio.to_thread(self.finish, row, context, IdeaReply(ideas=ideas, message=message), None, None, charge=False)
                 return
             settings, text_model, images_provider, videos_provider = await asyncio.to_thread(self._load_settings)
@@ -710,12 +723,16 @@ class Worker:
                 if decision.action == "video":
                     if decision.next_video_clips:
                         next_clip = decision.next_video_clips[0]
-                        next_label = str(next_clip.get("label") or "下一条视频")
+                        next_label = str(next_clip.get("label") or ("Next clip" if exec_locale == "en" else "下一条视频"))
                         next_prompt = str(next_clip.get("prompt") or "")
                         next_sec = int(next_clip.get("video_seconds") or decision.video_seconds or 5)
                         followup_items = [{
-                            "label": f"继续生成：{next_label[:16]}",
-                            "prompt": f"请生成下一个视频分镜「{next_label}」（约 {next_sec} 秒）：{next_prompt}",
+                            "label": f"Next clip: {next_label[:16]}" if exec_locale == "en" else f"继续生成：{next_label[:16]}",
+                            "prompt": (
+                                f"Generate the next video clip \"{next_label}\" (~{next_sec}s): {next_prompt}"
+                                if exec_locale == "en"
+                                else f"请生成下一个视频分镜「{next_label}」（约 {next_sec} 秒）：{next_prompt}"
+                            ),
                         }]
                         def _save_next_video_followup(items=followup_items):
                             with self.sessions.begin() as fdb:
@@ -910,12 +927,13 @@ class Worker:
                 return False
             current = db.get(Execution, key)
             current.video_started_at = now()
-            media_title = derive_media_title(title, prompt, fallback="生成视频")
+            exec_locale = "en" if isinstance(current.payload, dict) and current.payload.get("locale") == "en" else "zh"
+            media_title = derive_media_title(title, prompt, fallback="Generated Video" if exec_locale == "en" else "生成视频")
             append_event(
                 db,
                 key,
                 "progress",
-                label="正在提交视频生成任务",
+                label=translate_progress("正在提交视频生成任务", exec_locale),
                 media_kind="video",
                 media_ratio=ratio,
                 media_stage="submitting",
@@ -951,10 +969,11 @@ class Worker:
             row = db.get(Execution, key)
             if task_id:
                 row.video_task_id = task_id
+                exec_locale = "en" if isinstance(row.payload, dict) and row.payload.get("locale") == "en" else "zh"
                 extra = {"media_kind": "video", "media_stage": "generating", "tool_name": "generate_video"}
                 if ratio:
                     extra["media_ratio"] = ratio
-                append_event(db, key, "progress", label="正在生成视频", **extra)
+                append_event(db, key, "progress", label=translate_progress("正在生成视频", exec_locale), **extra)
                 notified = True
             row.status = "queued"
             row.video_poll_at = now() + timedelta(seconds=VIDEO_POLL_SECONDS)
@@ -1054,6 +1073,7 @@ class Worker:
             if not self.renew(db, row.id):
                 return
             current = db.get(Execution, row.id)
+            exec_locale = "en" if isinstance(row.payload, dict) and row.payload.get("locale") == "en" else "zh"
             target = context["target"]
             artifact = None
             is_research_synthesis = research is not None and isinstance(decision, ResearchSynthesis)
@@ -1071,9 +1091,13 @@ class Worker:
                 if not angles:
                     if sources:
                         raise ProviderError("模型没有整理出可用角度，请重试")
-                    angles, angle_evidence = ["用现有产品资料写一篇具体使用场景的笔记"], [[]]
+                    angles, angle_evidence = [
+                        "Write a post focused on a concrete real-life usage scenario using your existing product notes"
+                        if exec_locale == "en"
+                        else "用现有产品资料写一篇具体使用场景的笔记"
+                    ], [[]]
                 data = {
-                    "title": f"{research['query']} · 研究",
+                    "title": f"{research['query']} · Research" if exec_locale == "en" else f"{research['query']} · 研究",
                     **research,
                     "observations": [],
                     "sample_quotes": verified_quotes(decision.observations, source_by_id, limit=3),
@@ -1084,7 +1108,11 @@ class Worker:
                 }
                 artifact = new_artifact(db, row.conversation_id, "research", data)
                 if not sources:
-                    message = "没有取得可核对的小红书样本。工作区里的角度仅供构思，可继续用你已有的素材写稿。"
+                    message = (
+                        "No verifiable reference notes were found. The angles in the workspace are for brainstorming—you can keep drafting from your own materials."
+                        if exec_locale == "en"
+                        else "没有取得可核对的小红书样本。工作区里的角度仅供构思，可继续用你已有的素材写稿。"
+                    )
             elif decision.action == "draft":
                 if not decision.title.strip() or not decision.body.strip():
                     raise ProviderError("模型没有返回完整草稿，请重试")
@@ -1100,7 +1128,11 @@ class Worker:
                 artifact = new_artifact(db, row.conversation_id, "draft", data)
             elif decision.action == "edit":
                 if not target:
-                    message = "你想改哪篇的哪一部分？也可以在成果区选中草稿的标题或正文，再告诉我怎么改。"
+                    message = (
+                        "Which draft and section would you like to edit? You can select the title or body in the workspace and tell me how to revise it."
+                        if exec_locale == "en"
+                        else "你想改哪篇的哪一部分？也可以在成果区选中草稿的标题或正文，再告诉我怎么改。"
+                    )
                 else:
                     selected = db.get(Artifact, target["artifact_id"])
                     if not selected or selected.kind != "draft":
@@ -1114,7 +1146,11 @@ class Worker:
                             original_title, excerpt if field == "title" else None, decision.title
                         )
                         if wants_shorter_title(context["text"], field) and visible_length(new_title) >= visible_length(original_title):
-                            message = "这次没有缩短标题，原标题已保留。请换个更短的说法再试一次。"
+                            message = (
+                                "The headline was not shortened this time, so the original title was kept. Please try again with a shorter direction."
+                                if exec_locale == "en"
+                                else "这次没有缩短标题，原标题已保留。请换个更短的说法再试一次。"
+                            )
                             no_op_edit = True
                         else:
                             data["title"] = new_title
@@ -1146,14 +1182,15 @@ class Worker:
                             submitted_title = payload.get("media_title")
                             submitted_prompt = payload.get("prompt")
                             break
+                fallback_video_title = "Generated Video" if exec_locale == "en" else "生成视频"
                 media_title = derive_media_title(
                     decision.title,
                     submitted_title,
                     decision.prompt,
                     submitted_prompt,
-                    fallback="生成视频",
+                    fallback=fallback_video_title,
                 )
-                asset_name = build_media_filename(media_title, "mp4", fallback="生成视频")
+                asset_name = build_media_filename(media_title, "mp4", fallback=fallback_video_title)
                 stored_data, data_key = store_blob(data, content_type=mime, prefix="generated")
                 stored_poster, poster_key = store_blob(poster, content_type="image/jpeg", prefix="posters")
                 asset = Asset(
@@ -1190,7 +1227,10 @@ class Worker:
                         if item.get("id") == target.get("item_id"):
                             existing_label = item.get("label")
                             break
-                fallback_title = "生成图片" if image else ("封面" if is_edit_cover else "封面候选")
+                if exec_locale == "en":
+                    fallback_title = "Generated Image" if image else ("Cover" if is_edit_cover else "Cover Candidates")
+                else:
+                    fallback_title = "生成图片" if image else ("封面" if is_edit_cover else "封面候选")
                 media_title = derive_media_title(
                     decision.title,
                     existing_title if is_edit_cover else None,
@@ -1208,7 +1248,7 @@ class Worker:
                     stored_poster, poster_key = store_blob(thumb, content_type="image/webp", prefix="posters")
                     ext = mime.split("/")[-1]
                     if is_edit_cover:
-                        slide_label = existing_label or "封面"
+                        slide_label = existing_label or ("Cover" if exec_locale == "en" else "封面")
                         file_suffix = existing_label
                     elif image:
                         slide_label = media_title if total_images == 1 else f"{media_title} {idx + 1}"
@@ -1217,15 +1257,15 @@ class Worker:
                         slide_label = decision.cover_slides[idx]["label"]
                         file_suffix = slide_label
                     else:
-                        slide_label = f"候选 {idx + 1}"
-                        file_suffix = f"候选{idx + 1}"
+                        slide_label = f"Option {idx + 1}" if exec_locale == "en" else f"候选 {idx + 1}"
+                        file_suffix = f"option-{idx + 1}" if exec_locale == "en" else f"候选{idx + 1}"
                     asset = Asset(
                         conversation_id=row.conversation_id,
                         name=build_media_filename(
                             media_title,
                             ext,
                             suffix=file_suffix,
-                            fallback="生成图片" if image else "封面",
+                            fallback=("Generated Image" if image else "Cover") if exec_locale == "en" else ("生成图片" if image else "封面"),
                         ),
                         mime=mime,
                         data=stored_data,
