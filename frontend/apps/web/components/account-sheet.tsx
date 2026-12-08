@@ -1,11 +1,10 @@
 "use client";
 
 import { api, type Account, type HistoryEntry, type Points, type ProductInfo } from "@zomeli/api";
-import { ArrowLeft, Info, LogOut, Plus, ReceiptText, X } from "lucide-react";
+import { ArrowLeft, Plus, ReceiptText, X } from "lucide-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { AccountPoints, PointsLedger } from "./account-points";
-import { LanguageSwitcher, useI18n } from "./locale";
-import { ThemeSwitcher } from "./theme";
+import { useI18n } from "./locale";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
@@ -29,7 +28,7 @@ function AboutApp() {
   }, []);
 
   return (
-    <dl className="grid gap-1.5 border-t border-line pt-3 text-[13px]">
+    <dl className="grid gap-1.5 rounded-xl border border-line-soft bg-canvas p-3.5 text-[13px]">
       <dt className="text-muted">{t("sheet.currentModelLabel")}</dt>
       <dd aria-live="polite" className="break-words font-semibold text-ink">
         {failed ? t("sheet.modelLoadFailed") : info ? info.text_model ?? t("sheet.modelUnconfigured") : t("sheet.modelLoading")}
@@ -42,6 +41,7 @@ export function AccountDialogs({
   account,
   points,
   sheet,
+  ledgerFromPlans,
   controlsBusy,
   conversationButtons,
   sheetOpener,
@@ -49,9 +49,7 @@ export function AccountDialogs({
   ledgerOpener,
   onCloseSheet,
   onSwitchLedger,
-  onOpenAbout,
   onNewConversation,
-  onLogout,
   rename,
   newTitle,
   editError,
@@ -69,6 +67,7 @@ export function AccountDialogs({
   account: Account;
   points: Points | null;
   sheet: Sheet | null;
+  ledgerFromPlans: boolean;
   controlsBusy: boolean;
   conversationButtons: ReactNode;
   sheetOpener: RefObject<HTMLElement | null>;
@@ -76,9 +75,7 @@ export function AccountDialogs({
   ledgerOpener: RefObject<HTMLButtonElement | null>;
   onCloseSheet: () => void;
   onSwitchLedger: (show: boolean) => void;
-  onOpenAbout: () => void;
   onNewConversation: () => void;
-  onLogout: () => void;
   rename: HistoryEntry | null;
   newTitle: string;
   editError: string;
@@ -96,7 +93,7 @@ export function AccountDialogs({
   const { t } = useI18n();
   const sheets: Record<Sheet, { title: string; description: string }> = {
     history: { title: t("sheet.historyTitle"), description: t("sheet.historyDesc") },
-    points: { title: t("sheet.pointsTitle"), description: t("sheet.pointsDesc") },
+    points: { title: t("sheet.plansTitle"), description: t("sheet.plansDesc") },
     ledger: { title: t("sheet.ledgerTitle"), description: t("sheet.ledgerDesc") },
     about: { title: t("sheet.aboutTitle"), description: t("sheet.aboutDesc") },
   };
@@ -113,7 +110,7 @@ export function AccountDialogs({
         >
           <div className="sheet-heading flex items-center justify-between gap-2">
             <div className="sheet-heading-title flex items-center gap-2">
-              {sheet === "ledger" && (
+              {sheet === "ledger" && ledgerFromPlans && (
                 <Button aria-label={t("sheet.backToPoints")} tooltip={t("sheet.backToPoints")} onClick={() => onSwitchLedger(false)}>
                   <ArrowLeft size={18} aria-hidden="true" />
                 </Button>
@@ -135,20 +132,11 @@ export function AccountDialogs({
           ) : (
             <>
               <AccountPoints email={account.email} points={points} />
-              <ThemeSwitcher />
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-canvas px-3 py-2 text-[13px]">
-                <span className="text-text">{t("sheet.language")}</span>
-                <LanguageSwitcher />
+              <div className="flex items-center justify-end border-t border-line-soft pt-3">
+                <Button ref={ledgerOpener} variant="ghost" onClick={() => onSwitchLedger(true)}>
+                  <ReceiptText size={15} aria-hidden="true" /> {t("sheet.ledgerTitle")}
+                </Button>
               </div>
-              <Button ref={ledgerOpener} variant="outline" onClick={() => onSwitchLedger(true)}>
-                <ReceiptText size={15} aria-hidden="true" /> {t("sheet.ledgerTitle")}
-              </Button>
-              <Button variant="outline" onClick={onOpenAbout}>
-                <Info size={15} aria-hidden="true" /> {t("sheet.aboutTitle")}
-              </Button>
-              <Button variant="outline" onClick={onLogout}>
-                <LogOut size={15} /> {t("sheet.logout")}
-              </Button>
             </>
           )}
         </DialogContent>

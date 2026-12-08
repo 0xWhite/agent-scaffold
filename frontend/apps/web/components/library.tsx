@@ -1,6 +1,6 @@
 "use client";
 
-import { api, getErrorMessage, json, type LibraryArea, type LibraryDetail, type LibraryItem, type LibraryKind, type LibraryPage } from "@zomeli/api";
+import { api, getErrorMessage, json, onUnauthorized, type LibraryArea, type LibraryDetail, type LibraryItem, type LibraryKind, type LibraryPage } from "@zomeli/api";
 import { ArrowLeft, Bookmark, Download, FileText, FolderOpen, ImageIcon, MessageSquare, Plus, Search, Trash2, Upload, Video, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "./locale";
@@ -40,14 +40,16 @@ const info = (kind: LibraryKind) => KIND_SPECS.find(option => option.id === kind
 function message(cause: unknown) { return getErrorMessage(cause); }
 function duration(value: number) { return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`; }
 
-function useLibraryPage(area: LibraryArea, kind: LibraryKind, search: string, days: string, refresh: number) {
+const sharedLibraryPages = new Map<string, LibraryPage>();
+
+function useLibraryPage(area: LibraryArea, kind: LibraryKind, search: string, days: string, refresh: number, scope = "") {
   const url = useMemo(() => {
     const params = new URLSearchParams({ kind, q: search });
     if (days) { const after = new Date(); after.setDate(after.getDate() - (Number(days) - 1)); after.setHours(0, 0, 0, 0); params.set("after", after.toISOString()); }
     return `/library/${area}?${params}`;
   }, [area, kind, search, days]);
-  const key = `${refresh}:${url}`;
-  const [pages, setPages] = useState(() => new Map<string, LibraryPage>());
+  const key = `${scope}:${refresh}:${url}`;
+  const [pages, setPages] = useState(() => new Map<string, LibraryPage>(sharedLibraryPages));
   const [cursorState, setCursor] = useState({ key, offset: 0, attempt: 0 });
   const [loaded, setLoaded] = useState<{ key: string; offset: number; attempt: number; page?: LibraryPage; error?: string }>();
   const offset = cursorState.key === key ? cursorState.offset : 0;
@@ -55,17 +57,21 @@ function useLibraryPage(area: LibraryArea, kind: LibraryKind, search: string, da
   const result = loaded?.key === key && loaded.page ? loaded.page : pages.get(key);
   const pending = !loaded || loaded.key !== key || loaded.offset !== offset || loaded.attempt !== attempt;
 
+  useEffect(() => onUnauthorized(() => {
+    sharedLibraryPages.clear();
+  }), []);
+
   useEffect(() => {
     const request = new AbortController();
     const timer = window.setTimeout(() => {
       void api<LibraryPage>(`${url}&offset=${offset}`, { signal: request.signal }).then(next => {
         if (request.signal.aborted) return;
-        if (!offset) setPages(previous => {
-          const cache = new Map(previous);
-          cache.delete(key); cache.set(key, next);
-          if (cache.size > 12) cache.delete(cache.keys().next().value!);
-          return cache;
-        });
+        if (!offset) {
+          sharedLibraryPages.delete(key);
+          sharedLibraryPages.set(key, next);
+          if (sharedLibraryPages.size > 12) sharedLibraryPages.delete(sharedLibraryPages.keys().next().value!);
+          setPages(new Map(sharedLibraryPages));
+        }
         setLoaded(previous => ({
           key,
           offset,
@@ -125,12 +131,13 @@ function Tile({ item }: { item: LibraryItem }) {
 
 type LibraryProps = {
   busy: boolean;
+  cacheScope?: string;
   onBack: () => void;
   onConversation: (id: string) => Promise<void>;
   onAttach: (item: LibraryItem) => Promise<void>;
 };
 
-export function Library({ busy, onBack, onConversation, onAttach }: LibraryProps) {
+export function Library({ busy, cacheScope, onBack, onConversation, onAttach }: LibraryProps) {
   const { locale, t } = useI18n();
   const [area, setArea] = useState<LibraryArea>("history");
   const [kind, setKind] = useState<LibraryKind>("note");
@@ -142,7 +149,7 @@ export function Library({ busy, onBack, onConversation, onAttach }: LibraryProps
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const listing = useLibraryPage(area, kind, search, days, refresh);
+  const listing = useLibraryPage(area, kind, search, days, refresh, cacheScope);
   const scroller = useRef<HTMLDivElement>(null);
   const savedScroll = useRef(0);
   const card = useRef<HTMLButtonElement>(null);

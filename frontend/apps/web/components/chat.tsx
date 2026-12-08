@@ -1,29 +1,29 @@
 "use client";
 
-import { Avatar, AvatarFallback } from "./ui/avatar";
 import { HistoryRow } from "./history-row";
 import { ChatAttachments, type PendingUpload } from "./chat-attachments";
 import { Alert } from "./ui/feedback";
 import { restoreFocusWithoutTooltip } from "./ui/tooltip";
 import { api, ApiError, fetchCapabilities, getErrorMessage, hasModule, isActive, json, onUnauthorized, type Account, type AgentSkill, type Artifact, type Attachment, type Capabilities, type Detail, type Execution, type ExecutionApproval, type InteractiveUiPayload, type LibraryItem, type HistoryEntry, type Points, type ResolvedUserInput, type Target, type TodoItem, type TodoListPayload, type Turn } from "@zomeli/api";
 import { landingContent } from "@zomeli/i18n";
-import { ArrowRight, BookOpen, Brain, ChevronDown, ChevronRight, Coins, FileText, FolderOpen, Images, LayoutGrid, Lightbulb, Menu, PanelRightOpen, Plus, Quote, Sparkles, X } from "lucide-react";
+import { ArrowRight, BookOpen, Brain, ChevronRight, FileText, FolderOpen, Images, LayoutGrid, Lightbulb, Menu, PanelRightOpen, Plus, Quote, Sparkles, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import brandMark from "../../../assets/brand/zomeli-mark.svg";
 import coverArt from "@/assets/starter/cover.webp";
 import draftArt from "@/assets/starter/draft.webp";
 import researchArt from "@/assets/starter/research.webp";
 import { sleepWithSignal, streamEvents, type EventFrame } from "@/lib/sse";
+import { AccountMenu } from "./account-menu";
 import { AccountDialogs, type Sheet } from "./account-sheet";
 import { AuthDialog, AuthLoadingScreen, Brand } from "./auth-screen";
 import { ImageLightbox, type LightboxImage } from "./image-lightbox";
 import { Composer, type ComposerHandle } from "./composer";
 import { LandingPage } from "./landing-page";
-import { LanguageSwitcher, useI18n } from "./locale";
+import { useI18n } from "./locale";
 import { MessageList } from "./message-list";
-import { ThemeToggle } from "./theme";
 import { Button } from "./ui/button";
 import type { RunStep } from "./run-progress";
 
@@ -41,27 +41,40 @@ const STARTER_META = {
   cover: { Icon: Images, art: coverArt },
 } as const;
 
+type StudioRoute =
+  | { kind: "new" }
+  | { kind: "chat"; id: string }
+  | { kind: "library" }
+  | { kind: "home" };
+
+function parseStudioRoute(pathname: string): StudioRoute {
+  const stripped = pathname.replace(/^\/(?:zh|en)(?=\/|$)/, "") || "/";
+  if (stripped === "/library" || stripped.startsWith("/library/")) return { kind: "library" };
+  if (stripped === "/home" || stripped.startsWith("/home/")) return { kind: "home" };
+  const match = stripped.match(/^\/c\/([^/]+)/);
+  if (match) {
+    try {
+      return { kind: "chat", id: decodeURIComponent(match[1]) };
+    } catch {
+      return { kind: "chat", id: match[1] };
+    }
+  }
+  return { kind: "new" };
+}
+
 function readSavedConversation(): string | null {
   try {
-    const params = new URLSearchParams(window.location.search);
-    if (params.has("c")) return params.get("c");
     return localStorage.getItem("zomeli.activeConversation");
   } catch {
     return null;
   }
 }
 
-function saveActiveConversation(id: string, view?: "library" | "home") {
+function saveConversationStorage(id: string) {
   try {
     localStorage.setItem("zomeli.activeConversation", id);
-    const url = new URL(window.location.href);
-    if (id) url.searchParams.set("c", id);
-    else url.searchParams.delete("c");
-    if (view) url.searchParams.set("view", view);
-    else url.searchParams.delete("view");
-    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
   } catch {
-    // Ignore storage/history errors in restricted contexts.
+    // Ignore storage errors in restricted contexts.
   }
 }
 
@@ -70,14 +83,52 @@ const MAX_VIDEO_BYTES = 24_000_000;
 const MAX_FILE_BYTES = 8_000_000;
 const RETRY_DELAYS = [400, 1200, 2500];
 
+type StudioCache = {
+  authState: "authenticated" | "unauthenticated";
+  account: Account | null;
+  points: Points | null;
+  sessions: HistoryEntry[];
+  detail: Detail | null;
+  capabilities: Capabilities | null;
+  showWorkspace: boolean;
+  activeArtifact: string;
+  composerDraft: string;
+  unsent: { id?: Promise<string>; text: string; files: Attachment[] };
+};
+
+let studioCache: StudioCache | null = null;
+
+function clearStudioCache(keepCapabilities?: Capabilities | null) {
+  studioCache = {
+    authState: "unauthenticated",
+    account: null,
+    points: null,
+    sessions: [],
+    detail: null,
+    capabilities: keepCapabilities ?? studioCache?.capabilities ?? null,
+    showWorkspace: false,
+    activeArtifact: "",
+    composerDraft: "",
+    unsent: { text: "", files: [] },
+  };
+}
+
 export function ChatApp() {
-  const { locale, t } = useI18n();
-  const [authState, setAuthState] = useState<"loading" | "authenticated" | "unauthenticated">("loading");
-  const [account, setAccount] = useState<Account | null>(null);
-  const [points, setPoints] = useState<Points | null>(null);
-  const [sessions, setSessions] = useState<HistoryEntry[]>([]);
-  const [detail, setDetail] = useState<Detail | null>(null);
-  const unsent = useRef<{ id?: Promise<string>; text: string; files: Attachment[] }>({ text: "", files: [] });
+  const { locale, t, localeHref } = useI18n();
+  const router = useRouter();
+  const pathname = usePathname() || "/";
+  const route = useMemo(() => parseStudioRoute(pathname), [pathname]);
+  const library = route.kind === "library";
+  const showLanding = route.kind === "home";
+  const warm = studioCache;
+  const [authState, setAuthState] = useState<"loading" | "authenticated" | "unauthenticated">(() => warm?.authState ?? "loading");
+  const [account, setAccount] = useState<Account | null>(() => warm?.account ?? null);
+  const [points, setPoints] = useState<Points | null>(() => warm?.points ?? null);
+  const [sessions, setSessions] = useState<HistoryEntry[]>(() => warm?.sessions ?? []);
+  const [detail, setDetail] = useState<Detail | null>(() => warm?.detail ?? null);
+  const activeDetailIdRef = useRef<string | null>(warm?.detail ? warm.detail.id : null);
+  const initializedRef = useRef(Boolean(warm?.authState === "authenticated" && warm.detail));
+  const unsent = useRef<{ id?: Promise<string>; text: string; files: Attachment[] }>(warm?.unsent ?? { text: "", files: [] });
   const [remove, setRemove] = useState<{id: string; title: string} | null>(null);
   const [rename, setRename] = useState<HistoryEntry | null>(null);
   const [newTitle, setNewTitle] = useState("");
@@ -101,24 +152,23 @@ export function ChatApp() {
   const [switching, setSwitching] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [sheet, setSheet] = useState<Sheet | null>(null);
-  const [library, setLibrary] = useState(false);
+  const [ledgerFromPlans, setLedgerFromPlans] = useState(false);
   const [picker, setPicker] = useState(false);
   const libraryOpener = useRef<HTMLButtonElement>(null);
   const pickerOpener = useRef<HTMLButtonElement>(null);
   const [mobileTab, setMobileTab] = useState<"chat" | "work">("chat");
-  const [showWorkspace, setShowWorkspace] = useState(false);
-  const [activeArtifact, setActiveArtifact] = useState("");
+  const [showWorkspace, setShowWorkspace] = useState(() => warm?.showWorkspace ?? false);
+  const [activeArtifact, setActiveArtifact] = useState(() => warm?.activeArtifact ?? "");
   const [preview, setPreview] = useState<Artifact>();
   const [error, setError] = useState("");
   const [authError, setAuthError] = useState("");
   const [signingIn, setSigningIn] = useState(false);
   const [loginReady, setLoginReady] = useState(false);
-  const [showLanding, setShowLanding] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState("");
   const [queuedPrompt, setQueuedPrompt] = useState("");
-  const savedDraftBeforeLanding = useRef<string | null>(null);
-  const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
+  const savedDraftBeforeLanding = useRef<string | null>(warm?.composerDraft ? warm.composerDraft : null);
+  const [capabilities, setCapabilities] = useState<Capabilities | null>(() => warm?.capabilities ?? null);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -148,15 +198,22 @@ export function ChatApp() {
   const sheetTitle = useRef<HTMLHeadingElement>(null);
   const ledgerOpener = useRef<HTMLButtonElement>(null);
 
+  const refreshPoints = useCallback(() => {
+    void api<Points>("/points").then(setPoints).catch(() => {});
+  }, []);
+
   function switchLedger(show: boolean) {
+    setLedgerFromPlans(show);
     setSheet(show ? "ledger" : "points");
+    if (show) refreshPoints();
     requestAnimationFrame(() => (show ? sheetTitle.current : ledgerOpener.current)?.focus());
   }
 
-  function openSheet(kind: "history" | "points", opener: HTMLElement) {
+  function openSheet(kind: Sheet, opener: HTMLElement) {
     sheetOpener.current = opener;
+    setLedgerFromPlans(false);
     setSheet(kind);
-    if (kind === "points") void api<Points>("/points").then(setPoints).catch(() => {});
+    if (kind === "points" || kind === "ledger") refreshPoints();
   }
 
   const loadAccount = useCallback(async () => {
@@ -167,6 +224,11 @@ export function ChatApp() {
     setPoints(balance); setSessions(history);
     return history;
   }, []);
+
+  const chatPath = useCallback(
+    (id: string) => (id ? localeHref(`/c/${encodeURIComponent(id)}`) : localeHref("/")),
+    [localeHref],
+  );
 
   const displayChat = useCallback((next: Detail) => {
     controller.current?.abort(); controller.current = null;
@@ -180,12 +242,13 @@ export function ChatApp() {
         ? { id: next.execution.id, items: next.execution.resolved_inputs }
         : null,
     );
+    activeDetailIdRef.current = next.id;
     setQuote(undefined); setDetail(next); setTarget(undefined); setTargetLabel("");
     setError(""); composerRef.current?.setDraft(next.id ? "" : unsent.current.text);
     setAttachments(next.id ? [] : unsent.current.files);
-    setSheet(null); setLibrary(false); setPicker(false); setMobileTab("chat");
+    setSheet(null); setPicker(false); setMobileTab("chat");
     setShowWorkspace(false); setActiveArtifact(""); setPreview(undefined);
-    saveActiveConversation(next.id);
+    saveConversationStorage(next.id);
   }, []);
 
   const loadDetail = useCallback(async (id: string) => {
@@ -200,23 +263,121 @@ export function ChatApp() {
   }, [displayChat]);
 
   const startConversation = useCallback(async (history: HistoryEntry[]) => {
-    const initialView = new URLSearchParams(window.location.search).get("view");
-    const preferred = readSavedConversation();
-    const session = preferred === "" ? undefined : history.find(item => item.id === preferred) ?? history[0];
-    if (session) await loadDetail(session.id);
-    else displayChat(blankChat);
-    if (initialView === "library") {
-      setLibrary(true);
-      saveActiveConversation(session?.id ?? "", "library");
-    } else if (initialView === "home") {
-      setShowLanding(true);
-      saveActiveConversation(session?.id ?? "", "home");
+    const currentRoute = parseStudioRoute(window.location.pathname);
+    const params = new URLSearchParams(window.location.search);
+    const legacyView = params.get("view");
+    const legacyChat = params.get("c");
+
+    const loadPreferredOrBlank = async () => {
+      const preferred = legacyChat ?? readSavedConversation();
+      const session = preferred === "" ? undefined : history.find(item => item.id === preferred) ?? history[0];
+      if (session) await loadDetail(session.id);
+      else displayChat(blankChat);
+      return session;
+    };
+
+    if (currentRoute.kind === "new" && legacyView === "library") {
+      await loadPreferredOrBlank();
+      initializedRef.current = true;
+      router.replace(localeHref("/library"));
+      return;
     }
-  }, [loadDetail, displayChat]);
+    if (currentRoute.kind === "new" && legacyView === "home") {
+      await loadPreferredOrBlank();
+      initializedRef.current = true;
+      router.replace(localeHref("/home"));
+      return;
+    }
+    if (currentRoute.kind === "new" && legacyChat) {
+      try {
+        await loadDetail(legacyChat);
+        initializedRef.current = true;
+        router.replace(chatPath(legacyChat));
+      } catch {
+        displayChat(blankChat);
+        initializedRef.current = true;
+        router.replace(localeHref("/"));
+      }
+      return;
+    }
+
+    if (currentRoute.kind === "chat") {
+      try {
+        await loadDetail(currentRoute.id);
+        initializedRef.current = true;
+      } catch {
+        displayChat(blankChat);
+        initializedRef.current = true;
+        router.replace(localeHref("/"));
+      }
+      return;
+    }
+
+    if (currentRoute.kind === "library" || currentRoute.kind === "home") {
+      await loadPreferredOrBlank();
+      initializedRef.current = true;
+      return;
+    }
+
+    const session = await loadPreferredOrBlank();
+    initializedRef.current = true;
+    if (session) {
+      router.replace(chatPath(session.id));
+    }
+  }, [loadDetail, displayChat, router, localeHref, chatPath]);
+
+  const routeChatId = route.kind === "chat" ? route.id : "";
+  useEffect(() => {
+    if (authState !== "authenticated" || !initializedRef.current) return;
+    if (route.kind === "chat") {
+      if (activeDetailIdRef.current !== routeChatId) {
+        void loadDetail(routeChatId).catch(() => {
+          displayChat(blankChat);
+          router.replace(localeHref("/"));
+        });
+      }
+    } else if (route.kind === "new") {
+      if (activeDetailIdRef.current !== "") {
+        ++navSequence.current;
+        displayChat(blankChat);
+      }
+    }
+  }, [authState, route.kind, routeChatId, loadDetail, displayChat, router, localeHref]);
 
   useEffect(() => {
-    void loadAccount().then(startConversation).catch(cause => {
+    if (authState === "loading") return;
+    studioCache = {
+      authState,
+      account,
+      points,
+      sessions,
+      detail,
+      capabilities,
+      showWorkspace,
+      activeArtifact,
+      composerDraft: composerRef.current?.getDraft() ?? studioCache?.composerDraft ?? "",
+      unsent: unsent.current,
+    };
+  }, [authState, account, points, sessions, detail, capabilities, showWorkspace, activeArtifact]);
+
+  useEffect(() => {
+    const startedWarm = initializedRef.current;
+    void loadAccount().then(history => {
+      if (startedWarm) {
+        const currentRoute = parseStudioRoute(window.location.pathname);
+        const matchesWarm =
+          (currentRoute.kind === "chat" && activeDetailIdRef.current === currentRoute.id) ||
+          (currentRoute.kind === "new" && activeDetailIdRef.current === "") ||
+          currentRoute.kind === "library" ||
+          currentRoute.kind === "home";
+        if (matchesWarm) return;
+      }
+      return startConversation(history);
+    }).catch(cause => {
       if (cause instanceof ApiError && cause.status === 401) {
+        clearStudioCache();
+        initializedRef.current = false;
+        activeDetailIdRef.current = null;
         setAccount(null);
         setAuthState("unauthenticated");
         if (new URLSearchParams(window.location.search).get("login") === "1") {
@@ -232,14 +393,15 @@ export function ChatApp() {
   useEffect(() => onUnauthorized(() => {
     controller.current?.abort();
     uploadController.current?.abort();
+    clearStudioCache();
+    initializedRef.current = false;
+    activeDetailIdRef.current = null;
     setAccount(null);
     setAuthState("unauthenticated");
-    setShowLanding(false);
     setLoginOpen(false);
     setPendingPrompt("");
     setDetail(null);
     setSheet(null);
-    setLibrary(false);
     setPicker(false);
   }), []);
 
@@ -248,6 +410,9 @@ export function ChatApp() {
     if (scroll) scroll.scrollTop = scroll.scrollHeight;
   }, [detail?.id, detail?.messages, loading, progress?.steps.length, streaming?.content, streaming?.reasoning]);
   useEffect(() => () => {
+    if (studioCache && composerRef.current) {
+      studioCache.composerDraft = composerRef.current.getDraft();
+    }
     controller.current?.abort();
     uploadController.current?.abort();
   }, []);
@@ -422,12 +587,13 @@ export function ChatApp() {
       const history = await loadAccount();
       const nextPrompt = pendingPrompt.trim();
       setLoginOpen(false);
-      setShowLanding(false);
       setPendingPrompt("");
       if (nextPrompt) {
         unsent.current = { text: nextPrompt, files: [] };
         displayChat(blankChat);
+        initializedRef.current = true;
         setQueuedPrompt(nextPrompt);
+        router.replace(localeHref("/"));
       } else {
         unsent.current = { text: "", files: [] };
         await startConversation(history);
@@ -438,14 +604,12 @@ export function ChatApp() {
 
   function openLanding() {
     savedDraftBeforeLanding.current = composerRef.current?.getDraft() ?? null;
-    setShowLanding(true);
-    saveActiveConversation(detail?.id ?? "", "home");
+    router.push(localeHref("/home"));
     window.scrollTo({ top: 0 });
   }
 
   function enterWorkspace() {
-    setShowLanding(false);
-    saveActiveConversation(detail?.id ?? "", library ? "library" : undefined);
+    router.push(chatPath(detail?.id ?? ""));
   }
 
   function handleLandingPrompt(prompt: string) {
@@ -456,7 +620,7 @@ export function ChatApp() {
       unsent.current = { text: trimmed, files: [] };
       displayChat(blankChat);
       setQueuedPrompt(trimmed);
-      setShowLanding(false);
+      router.push(localeHref("/"));
     } else {
       setPendingPrompt(trimmed);
       setAuthError("");
@@ -465,14 +629,25 @@ export function ChatApp() {
   }
 
   function newConversation() {
-    if (detail?.id === "") { setLibrary(false); setSheet(null); setPicker(false); setMobileTab("chat"); return; }
-    ++navSequence.current;
-    displayChat(blankChat);
+    setSheet(null); setPicker(false); setMobileTab("chat");
+    if (detail?.id !== "") {
+      ++navSequence.current;
+      displayChat(blankChat);
+    }
+    if (pathname !== localeHref("/")) {
+      router.push(localeHref("/"));
+    }
   }
 
-  function openHistory(id: string) {
+  async function openHistory(id: string) {
     if (detail?.id === "") Object.assign(unsent.current, { text: composerRef.current?.getDraft() ?? "", files: attachments });
-    return loadDetail(id);
+    setSheet(null); setPicker(false); setMobileTab("chat");
+    const targetPath = chatPath(id);
+    if (pathname !== targetPath) {
+      router.push(targetPath);
+    } else if (activeDetailIdRef.current !== id) {
+      await loadDetail(id);
+    }
   }
 
   function conversationId() {
@@ -551,18 +726,24 @@ export function ChatApp() {
     try {
       const attachment = await api<Attachment>(`/conversations/${await conversationId()}/materials/${item.id}`, { method: "POST" });
       setAttachments(current => current.some(existing => existing.id === attachment.id) ? current : [...current, attachment]);
-      setError(""); setLibrary(false); setMobileTab("chat"); focusComposer();
+      setError(""); setMobileTab("chat");
+      router.push(chatPath(detail.id));
+      requestAnimationFrame(() => focusComposer());
     } finally { setUploading(false); }
   }
 
   function toggleLibrary(open: boolean) {
-    setLibrary(open); setSheet(null);
-    saveActiveConversation(detail?.id ?? "", open ? "library" : undefined);
-    if (!open) requestAnimationFrame(() => {
-      const button = libraryOpener.current;
-      if (button?.getClientRects().length) button.focus();
-      else document.getElementById("mobile-library-opener")?.focus();
-    });
+    setSheet(null);
+    if (open) {
+      router.push(localeHref("/library"));
+    } else {
+      router.push(chatPath(detail?.id ?? ""));
+      requestAnimationFrame(() => {
+        const button = libraryOpener.current;
+        if (button?.getClientRects().length) button.focus();
+        else document.getElementById("mobile-library-opener")?.focus();
+      });
+    }
   }
 
   async function stopRun(run: Execution) {
@@ -614,10 +795,13 @@ export function ChatApp() {
         : await api<Execution>(`/conversations/${id}/executions`, json("POST", payload));
       const snapshot = await api<Detail>(`/conversations/${id}`);
       if (!detail.id) unsent.current = { text: "", files: [] };
-      saveActiveConversation(id);
+      activeDetailIdRef.current = id;
+      saveConversationStorage(id);
       setSessions(current => [{ id, title: snapshot.title, pinned: snapshot.pinned }, ...current.filter(item => item.id !== id)]
         .sort((a, b) => Number(b.pinned) - Number(a.pinned)));
       setDetail(snapshot);
+      const nextChatPath = chatPath(id);
+      if (pathname !== nextChatPath) router.replace(nextChatPath);
       if (!action) { setQuote(undefined); composerRef.current?.setDraft(""); setAttachments([]); setTarget(undefined); setTargetLabel(""); }
       pendingRequest.current = null;
       if (stopAfterSubmit.current && isActive(run)) await stopRun(run);
@@ -684,8 +868,8 @@ export function ChatApp() {
     if (actionOpener.current?.isConnected) { event.preventDefault(); actionOpener.current.focus(); }
   }
   const conversationButtons = <>{editError && !rename && <Alert className="error">{editError}</Alert>}
-    {sessions.map(item => <HistoryRow key={item.id} item={item} current={item.id === detail?.id} busy={controlsBusy}
-      running={item.id === detail?.id && running} onOpen={() => void openHistory(item.id).catch(cause => setError(cause.message))}
+    {sessions.map(item => <HistoryRow key={item.id} item={item} current={!library && item.id === detail?.id} busy={controlsBusy}
+      running={item.id === detail?.id && running} onOpen={() => void openHistory(item.id).catch(cause => setError(getErrorMessage(cause)))}
       onPin={() => void editConversation(item, { pinned: !item.pinned })}
       onRename={button => { actionOpener.current = button; setNewTitle(item.title); setEditError(""); setRename(item); }}
       onDelete={button => { actionOpener.current = button; setDeleteError(""); setRemove(item); }} />)}</>;
@@ -693,8 +877,12 @@ export function ChatApp() {
     try {
       await api("/auth/user/logout", { method: "POST" });
       controller.current?.abort(); uploadController.current?.abort();
-      setAccount(null); setAuthState("unauthenticated"); setShowLanding(false); setLoginOpen(false); setPendingPrompt("");
-      setDetail(null); setSheet(null); setLibrary(false); setPicker(false);
+      clearStudioCache(capabilities);
+      initializedRef.current = false;
+      activeDetailIdRef.current = null;
+      setAccount(null); setAuthState("unauthenticated"); setLoginOpen(false); setPendingPrompt("");
+      setDetail(null); setSheet(null); setPicker(false);
+      router.replace(localeHref("/"));
     } catch (cause) { setError(getErrorMessage(cause)); }
   }
 
@@ -777,16 +965,8 @@ export function ChatApp() {
       )}
       <h2 className="history-heading">{t("chat.recentChats")}</h2>
       <nav className="history-list" aria-label={t("chat.recentChats")}>{conversationButtons}</nav>
-      <div className="rail-footer">
-        <Button variant="custom" className="account-chip" onClick={event => openSheet("points", event.currentTarget)} title={account.email} aria-label={t("chat.accountAndPoints")}>
-          <Avatar className="account-avatar" aria-hidden="true"><AvatarFallback>{account.email[0]?.toUpperCase()}</AvatarFallback></Avatar>
-          <span className="account-email">{account.email}</span><ChevronDown size={15} aria-hidden="true" />
-        </Button>
-        <LanguageSwitcher compact className="shrink-0 px-2" />
-        <ThemeToggle />
-      </div>
     </aside>
-    {libraryEnabled && library && <Library busy={controlsBusy} onBack={() => toggleLibrary(false)} onConversation={openHistory} onAttach={attachMaterial} />}
+    {libraryEnabled && library && <Library busy={controlsBusy} cacheScope={account.id} onBack={() => toggleLibrary(false)} onConversation={openHistory} onAttach={attachMaterial} />}
     {ragEnabled && <KnowledgeDialog open={knowledgeOpen} onOpenChange={setKnowledgeOpen} />}
     {skillsEnabled && (
       <SkillsDialog
@@ -811,9 +991,19 @@ export function ChatApp() {
           <ChevronRight className="topbar-divider" size={14} aria-hidden="true" />
           <span className="topbar-title" title={detail?.id ? detail.title : t("chat.newChat")}>{detail?.id ? detail.title : t("chat.newChat")}</span>
         </div>
-        <Button variant="custom" className="points" onClick={event => openSheet("points", event.currentTarget)}><Coins size={15} aria-hidden="true" /> {t("chat.pointsBadge", { count: points?.balance ?? 0 })}</Button>
-        {selectedArtifact && <Button variant="outline" className="work-toggle"
-          onClick={event => openArtifact(selectedArtifact, event.currentTarget)}><PanelRightOpen size={16} /> {t("chat.artifacts")}<span className="artifact-count" aria-hidden="true">{detail?.artifacts.length}</span></Button>}
+        <div className="topbar-actions">
+          {selectedArtifact && <Button variant="outline" className="work-toggle"
+            onClick={event => openArtifact(selectedArtifact, event.currentTarget)}><PanelRightOpen size={16} /> {t("chat.artifacts")}<span className="artifact-count" aria-hidden="true">{detail?.artifacts.length}</span></Button>}
+          <AccountMenu
+            account={account}
+            points={points}
+            onRefreshPoints={refreshPoints}
+            onOpenPlans={opener => openSheet("points", opener)}
+            onOpenLedger={opener => openSheet("ledger", opener)}
+            onOpenAbout={opener => openSheet("about", opener)}
+            onLogout={() => void logout()}
+          />
+        </div>
       </header>
       <div className="conversation-scroll" ref={chatScroll} hidden={empty && !error && !sending}><div className="conversation-content">
         <MessageList
@@ -962,16 +1152,15 @@ export function ChatApp() {
       account={account}
       points={points}
       sheet={sheet}
+      ledgerFromPlans={ledgerFromPlans}
       controlsBusy={controlsBusy}
       conversationButtons={conversationButtons}
       sheetOpener={sheetOpener}
       sheetTitle={sheetTitle}
       ledgerOpener={ledgerOpener}
-      onCloseSheet={() => setSheet(null)}
+      onCloseSheet={() => { setSheet(null); setLedgerFromPlans(false); }}
       onSwitchLedger={switchLedger}
-      onOpenAbout={() => setSheet("about")}
       onNewConversation={() => void newConversation()}
-      onLogout={() => void logout()}
       rename={rename}
       newTitle={newTitle}
       editError={editError}

@@ -7,6 +7,11 @@
   color: #315e43;
   font-size: 18px;
   font-weight: 700;
+  text-decoration: none;
+}
+
+.admin-brand:hover {
+  color: #315e43;
 }
 
 .admin-brand-copy {
