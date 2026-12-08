@@ -194,3 +194,96 @@ def test_bilingual_package_plans_and_skills(tmp_path, monkeypatch):
         assert skills_en[0]["name"] == "Viral Headlines"
         assert skills_en[0]["category"] == "Copywriting"
         assert skills_en[0]["description"] == "Craft high-CTR headlines"
+
+
+def test_skill_categories_crud_and_admin_translate(tmp_path, monkeypatch):
+    url = f"sqlite:///{tmp_path / 'i18n_cats.sqlite3'}"
+    upgrade_database(monkeypatch, url)
+
+    class StubTurn:
+        content = '{"name": "Basic Plan", "description": "Ideal for starters"}'
+
+    class StubModel(Model):
+        async def chat_with_tools(self, messages, tools, *, step_name="chat_tools"):
+            return StubTurn()
+
+    stub = StubModel()
+    stub.url = "https://example.test"
+    stub.key = "secret"
+    stub.name = "stub-model"
+
+    app = create_app(url=url, model=stub, background=False)
+    with app.state.sessions.begin() as db:
+        create_admin(db, "admin@example.com", "admin-pass-123")
+        create_user(db, "creator@example.com", "user-pass-123", points=10)
+
+    with TestClient(app) as client:
+        assert client.post(
+            "/api/auth/admin/login",
+            json={"email": "admin@example.com", "password": "admin-pass-123"},
+        ).status_code == 200
+
+        # Seeded defaults exist
+        cats = client.get("/api/admin/skill-categories").json()
+        assert any(c["name"] == "通用" and c["name_en"] == "General" for c in cats)
+
+        # Create a custom category
+        created = client.post(
+            "/api/admin/skill-categories",
+            json={"name": "种草", "name_en": "Product Seeding", "sort_order": 50},
+        )
+        assert created.status_code == 201
+        cat_id = created.json()["id"]
+
+        # Create a skill in this category
+        sk = client.post(
+            "/api/admin/skills",
+            json={
+                "name": "种草模板",
+                "name_en": "Seeding Template",
+                "category": "种草",
+                "category_en": "Product Seeding",
+                "description": "测试",
+                "description_en": "Test",
+                "content": "# Rule\nTest",
+                "scope": "global",
+                "enabled": True,
+            },
+        )
+        assert sk.status_code == 201
+
+        # Deleting a category in use returns 409
+        assert client.delete(f"/api/admin/skill-categories/{cat_id}").status_code == 409
+
+        # Renaming category cascades to existing skills
+        upd = client.patch(
+            f"/api/admin/skill-categories/{cat_id}",
+            json={"name": "品牌种草", "name_en": "Brand Seeding"},
+        )
+        assert upd.status_code == 200
+        assert upd.json()["skill_count"] == 1
+
+        # Create an unused category and delete it cleanly
+        unused = client.post(
+            "/api/admin/skill-categories",
+            json={"name": "临时分类", "name_en": "Temp", "sort_order": 99},
+        ).json()
+        assert client.delete(f"/api/admin/skill-categories/{unused['id']}").status_code == 204
+
+        # Quick translate endpoint returns translated fields
+        tr = client.post(
+            "/api/admin/translate",
+            json={"fields": {"name": "基础套餐", "description": "适合新手"}, "source_lang": "zh", "target_lang": "en"},
+        )
+        assert tr.status_code == 200
+        assert tr.json()["translations"] == {"name": "Basic Plan", "description": "Ideal for starters"}
+
+        # User-facing category list is localized and cascaded skill updated
+        assert client.post(
+            "/api/auth/user/login",
+            json={"email": "creator@example.com", "password": "user-pass-123"},
+        ).status_code == 200
+        user_cats_en = client.get("/api/skill-categories", headers={"Accept-Language": "en"}).json()
+        assert any(c["name"] == "品牌种草" and c["label"] == "Brand Seeding" for c in user_cats_en)
+        user_skills_en = client.get("/api/skills", headers={"Accept-Language": "en"}).json()
+        assert user_skills_en[0]["category"] == "Brand Seeding"

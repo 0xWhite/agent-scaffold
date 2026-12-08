@@ -1,13 +1,14 @@
 "use client";
 
-import { api, formatDateTimeFor, getErrorMessage, json, type RagDocument, type RagDocumentDetail, type RagSearchResult } from "@zomeli/api";
+import { api, formatDateTimeFor, getErrorMessage, json, type RagCategory, type RagDocument, type RagDocumentDetail, type RagSearchResult } from "@zomeli/api";
 import { ArrowLeft, BookOpen, FileText, FileUp, Pencil, Plus, Search, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "./locale";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Alert } from "./ui/feedback";
 import { Input } from "./ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Textarea } from "./ui/textarea";
 
 function formatSize(bytes: number): string {
@@ -19,11 +20,14 @@ function formatSize(bytes: number): string {
 export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (next: boolean) => void }) {
   const { locale, t } = useI18n();
   const [docs, setDocs] = useState<RagDocument[]>([]);
+  const [categories, setCategories] = useState<RagCategory[]>([]);
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [showTextForm, setShowTextForm] = useState(false);
   const [title, setTitle] = useState("");
+  const [docCategory, setDocCategory] = useState("通用");
   const [content, setContent] = useState("");
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -32,6 +36,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const [detailLoading, setDetailLoading] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState("");
+  const [editCategory, setEditCategory] = useState("通用");
   const [editContent, setEditContent] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -40,14 +45,21 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
     setLoading(true);
     setError("");
     try {
-      const list = await api<RagDocument[]>("/rag/documents");
+      const [list, catList] = await Promise.all([
+        api<RagDocument[]>("/rag/documents"),
+        api<RagCategory[]>("/rag-categories").catch(() => []),
+      ]);
       setDocs(list);
+      setCategories(catList);
+      if (catList.length > 0 && !catList.some(c => c.name === docCategory)) {
+        setDocCategory(catList[0]!.name);
+      }
     } catch (cause) {
       setError(getErrorMessage(cause, t("knowledge.loadFailed")));
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [docCategory, t]);
 
   useEffect(() => {
     if (open) {
@@ -55,7 +67,30 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
       setEditing(false);
       void load();
     }
-  }, [open, load]);
+  }, [open, load, locale]);
+
+  const categoryOptions = useMemo(() => {
+    if (categories.length > 0) {
+      return categories.map(c => ({
+        value: c.name,
+        label: c.label || (locale === "en" ? (c.name_en || c.name) : c.name),
+      }));
+    }
+    return [{ value: "通用", label: t("knowledge.defaultCategory") }];
+  }, [categories, locale, t]);
+
+  function resolveDocCategoryValue(doc: RagDocument): string {
+    const raw = doc.category || "通用";
+    const matched = categories.find(c => c.name === raw || c.name_en === raw || c.label === raw);
+    return matched?.name ?? raw;
+  }
+
+  function displayDocCategory(doc: RagDocument): string {
+    const raw = doc.category || "通用";
+    const matched = categories.find(c => c.name === raw || c.name_en === raw || c.label === raw);
+    if (matched) return matched.label || (locale === "en" ? (matched.name_en || matched.name) : matched.name);
+    return raw;
+  }
 
   async function openDetail(doc: RagDocument) {
     setDetailLoading(true);
@@ -65,6 +100,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
       const detail = await api<RagDocumentDetail>(`/rag/documents/${doc.id}`);
       setSelected(detail);
       setEditTitle(detail.title);
+      setEditCategory(resolveDocCategoryValue(detail));
       setEditContent(detail.content);
     } catch (cause) {
       setError(getErrorMessage(cause, t("knowledge.readFailed")));
@@ -80,12 +116,13 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
     try {
       const updated = await api<RagDocument>(
         `/rag/documents/${selected.id}`,
-        json("PATCH", { title: editTitle.trim(), content: editContent.trim() }),
+        json("PATCH", { title: editTitle.trim(), content: editContent.trim(), category: editCategory }),
       );
       setDocs(prev => prev.map(item => (item.id === updated.id ? updated : item)));
       const refreshed = await api<RagDocumentDetail>(`/rag/documents/${selected.id}`);
       setSelected(refreshed);
       setEditTitle(refreshed.title);
+      setEditCategory(resolveDocCategoryValue(refreshed));
       setEditContent(refreshed.content);
       setEditing(false);
     } catch (cause) {
@@ -102,6 +139,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
     try {
       const form = new FormData();
       form.append("file", file);
+      form.append("category", categoryFilter !== "all" ? categoryFilter : (docCategory || "通用"));
       const created = await api<RagDocument>("/rag/documents", { method: "POST", body: form, timeoutMs: 60_000 });
       setDocs(prev => [created, ...prev]);
     } catch (cause) {
@@ -117,7 +155,10 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
     setUploading(true);
     setError("");
     try {
-      const created = await api<RagDocument>("/rag/documents/text", json("POST", { title: title.trim(), content: content.trim() }));
+      const created = await api<RagDocument>(
+        "/rag/documents/text",
+        json("POST", { title: title.trim(), content: content.trim(), category: docCategory || "通用" }),
+      );
       setDocs(prev => [created, ...prev]);
       setTitle("");
       setContent("");
@@ -178,7 +219,7 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
                     {selected.title}
                   </DialogTitle>
                   <DialogDescription className="mt-0.5 text-xs text-muted">
-                    {t("knowledge.chunksCount", { count: selected.chunk_count })} · {formatSize(selected.size)} · {selected.embedding_model ? t("knowledge.vectorIndex") : t("knowledge.keywordIndex")}
+                    {displayDocCategory(selected)} · {t("knowledge.chunksCount", { count: selected.chunk_count })} · {formatSize(selected.size)} · {selected.embedding_model ? t("knowledge.vectorIndex") : t("knowledge.keywordIndex")}
                     {!selected.editable ? t("knowledge.pdfReadOnly") : ""}
                   </DialogDescription>
                 </div>
@@ -217,16 +258,33 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
           ) : selected ? (
             editing ? (
               <div className="space-y-3">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-muted">{t("knowledge.docTitleLabel")}</label>
-                  <Input value={editTitle} onChange={e => setEditTitle(e.target.value)} maxLength={200} disabled={savingEdit} />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <label className="block text-xs font-medium text-muted">{t("knowledge.docTitleLabel")}</label>
+                    <Input value={editTitle} onChange={e => setEditTitle(e.target.value)} maxLength={200} disabled={savingEdit} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-muted">{t("knowledge.categoryLabel")}</label>
+                    <Select value={editCategory} onValueChange={setEditCategory} disabled={savingEdit}>
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="z-50">
+                        {categoryOptions.map(opt => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-muted">{t("knowledge.docContentLabel")}</label>
                   <Textarea rows={12} value={editContent} onChange={e => setEditContent(e.target.value)} disabled={savingEdit} />
                 </div>
                 <div className="flex justify-end gap-2 pt-1">
-                  <Button variant="ghost" disabled={savingEdit} onClick={() => { setEditing(false); setEditTitle(selected.title); setEditContent(selected.content); }}>
+                  <Button variant="ghost" disabled={savingEdit} onClick={() => { setEditing(false); setEditTitle(selected.title); setEditCategory(resolveDocCategoryValue(selected)); setEditContent(selected.content); }}>
                     {t("common.cancel")}
                   </Button>
                   <Button variant="primary" disabled={savingEdit || !editTitle.trim() || !editContent.trim()} onClick={() => void saveEdit()}>
@@ -270,12 +328,27 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
 
               {showTextForm && (
                 <div className="space-y-2.5 rounded-xl border border-line bg-elevated/50 p-3.5">
-                  <Input
-                    placeholder={t("knowledge.titlePlaceholder")}
-                    value={title}
-                    onChange={e => setTitle(e.target.value)}
-                    maxLength={200}
-                  />
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <Input
+                      className="sm:col-span-2"
+                      placeholder={t("knowledge.titlePlaceholder")}
+                      value={title}
+                      onChange={e => setTitle(e.target.value)}
+                      maxLength={200}
+                    />
+                    <Select value={docCategory} onValueChange={setDocCategory}>
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder={t("knowledge.categoryLabel")} />
+                      </SelectTrigger>
+                      <SelectContent className="z-50">
+                        {categoryOptions.map(opt => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                   <Textarea
                     rows={4}
                     placeholder={t("knowledge.contentPlaceholder")}
@@ -288,6 +361,28 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
                       {t("knowledge.saveAndIndex")}
                     </Button>
                   </div>
+                </div>
+              )}
+
+              {categoryOptions.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFilter("all")}
+                    className={`rounded-full px-2.5 py-1 transition-colors ${categoryFilter === "all" ? "bg-elevated font-medium text-ink" : "text-muted hover:text-ink"}`}
+                  >
+                    {t("knowledge.allCategories", { count: docs.length })}
+                  </button>
+                  {categoryOptions.map(opt => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setCategoryFilter(opt.value)}
+                      className={`rounded-full px-2.5 py-1 transition-colors ${categoryFilter === opt.value ? "bg-elevated font-medium text-ink" : "text-muted hover:text-ink"}`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               )}
 
@@ -353,42 +448,59 @@ export function KnowledgeDialog({ open, onOpenChange }: { open: boolean; onOpenC
                     <p className="mt-1 text-xs text-muted">{t("knowledge.emptyDesc")}</p>
                   </div>
                 ) : (
-                  docs.map(doc => (
-                    <div
-                      key={doc.id}
-                      className="group flex items-center justify-between gap-3 rounded-xl border border-line-soft bg-elevated/35 px-3.5 py-3 transition-colors hover:border-line hover:bg-elevated/65"
-                    >
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 text-left"
-                        onClick={() => void openDetail(doc)}
-                      >
-                        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-elevated text-muted">
-                          <FileText size={16} />
+                  (() => {
+                    const filteredDocs = categoryFilter === "all"
+                      ? docs
+                      : docs.filter(doc => resolveDocCategoryValue(doc) === categoryFilter);
+                    if (filteredDocs.length === 0) {
+                      return (
+                        <div className="rounded-xl border border-dashed border-line py-8 text-center text-xs text-muted">
+                          {t("knowledge.emptyCategory")}
                         </div>
-                        <div className="min-w-0">
-                          <div className="truncate text-sm font-medium text-ink">{doc.title}</div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
-                            <span>{t("knowledge.chunksCount", { count: doc.chunk_count })}</span>
-                            <span>·</span>
-                            <span>{formatSize(doc.size)}</span>
-                            <span>·</span>
-                            <span>{formatDateTimeFor(doc.created_at, locale)}</span>
-                            <span>·</span>
-                            <span>{doc.embedding_model ? t("knowledge.vectorIndex") : t("knowledge.keywordIndex")}</span>
+                      );
+                    }
+                    return filteredDocs.map(doc => (
+                      <div
+                        key={doc.id}
+                        className="group flex items-center justify-between gap-3 rounded-xl border border-line-soft bg-elevated/35 px-3.5 py-3 transition-colors hover:border-line hover:bg-elevated/65"
+                      >
+                        <button
+                          type="button"
+                          className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 text-left"
+                          onClick={() => void openDetail(doc)}
+                        >
+                          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-elevated text-muted">
+                            <FileText size={16} />
                           </div>
-                        </div>
-                      </button>
-                      <Button
-                        variant="ghost"
-                        className="shrink-0 opacity-70 transition-opacity group-hover:opacity-100"
-                        aria-label={t("knowledge.deleteDocAria", { title: doc.title })}
-                        onClick={() => void handleDelete(doc.id)}
-                      >
-                        <Trash2 size={15} />
-                      </Button>
-                    </div>
-                  ))
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-sm font-medium text-ink">{doc.title}</span>
+                              <span className="shrink-0 rounded-md bg-elevated px-1.5 py-0.5 text-[11px] text-muted">
+                                {displayDocCategory(doc)}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                              <span>{t("knowledge.chunksCount", { count: doc.chunk_count })}</span>
+                              <span>·</span>
+                              <span>{formatSize(doc.size)}</span>
+                              <span>·</span>
+                              <span>{formatDateTimeFor(doc.created_at, locale)}</span>
+                              <span>·</span>
+                              <span>{doc.embedding_model ? t("knowledge.vectorIndex") : t("knowledge.keywordIndex")}</span>
+                            </div>
+                          </div>
+                        </button>
+                        <Button
+                          variant="ghost"
+                          className="shrink-0 opacity-70 transition-opacity group-hover:opacity-100"
+                          aria-label={t("knowledge.deleteDocAria", { title: doc.title })}
+                          onClick={() => void handleDelete(doc.id)}
+                        >
+                          <Trash2 size={15} />
+                        </Button>
+                      </div>
+                    ));
+                  })()
                 )}
               </div>
             </>

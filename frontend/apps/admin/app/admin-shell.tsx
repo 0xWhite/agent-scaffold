@@ -34,6 +34,7 @@ const ExecutionDetail = dynamic(() => import("./execution-detail").then(m => m.E
 
 type AdminContextValue = {
   current: Account;
+  capabilities: Capabilities | null;
   openExecution: (id: string | null) => void;
   navigateTo: (view: AdminView, opts?: { executionId?: string }) => void;
   notifyUnauthorized: () => void;
@@ -117,6 +118,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const mcpEnabled = hasModule(capabilities, "mcp");
   const ragEnabled = hasModule(capabilities, "rag");
   const skillsEnabled = hasModule(capabilities, "skills");
+  const memoryEnabled = hasModule(capabilities, "memory");
+  const categoriesEnabled = skillsEnabled || memoryEnabled || ragEnabled;
 
   const navigation = useMemo<MenuProps["items"]>(() => [
     { key: "dashboard", label: <Link href={VIEW_PATHS.dashboard}>控制台</Link>, icon: <DashboardOutlined /> },
@@ -152,9 +155,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
         ...(mcpEnabled ? [{ key: "mcp", label: <Link href={VIEW_PATHS.mcp}>MCP 工具</Link> }] : []),
         ...(ragEnabled ? [{ key: "rag", label: <Link href={VIEW_PATHS.rag}>知识库管理</Link> }] : []),
         ...(skillsEnabled ? [{ key: "skills", label: <Link href={VIEW_PATHS.skills}>Skill 技能</Link> }] : []),
+        ...(memoryEnabled ? [{ key: "memories", label: <Link href={VIEW_PATHS.memories}>长期记忆</Link> }] : []),
+        ...(categoriesEnabled ? [{ key: "categories", label: <Link href={VIEW_PATHS.categories}>分类管理</Link> }] : []),
       ],
     },
-  ], [mcpEnabled, ragEnabled, skillsEnabled]);
+  ], [mcpEnabled, ragEnabled, skillsEnabled, memoryEnabled, categoriesEnabled]);
 
   async function signIn(values: { email: string; password: string }) {
     setSigningIn(true);
@@ -181,8 +186,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }
 
   const contextValue = useMemo<AdminContextValue | null>(
-    () => (current ? { current, openExecution, navigateTo, notifyUnauthorized } : null),
-    [current, openExecution, navigateTo, notifyUnauthorized],
+    () => (current ? { current, capabilities, openExecution, navigateTo, notifyUnauthorized } : null),
+    [current, capabilities, openExecution, navigateTo, notifyUnauthorized],
   );
 
   if (authState === "loading") {

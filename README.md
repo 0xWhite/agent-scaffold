@@ -2,7 +2,7 @@
 
 基于 **FastAPI + SQLAlchemy 2 + Alembic + PostgreSQL 17 + Next.js 16 (Turbopack) + shadcn/ui + Ant Design 6** 构建的生产级全栈 Agent 脚手架。
 
-核心特性：**双端分离（官网落地页 + 用户工作台 + 运维管理后台）、独立登录路由、全栈中英文国际化（`/zh` & `/en` + `Accept-Language`）、异步执行队列 + SSE 断线恢复、多供应商路由与测速、执行级可观测与成本估算、积分与套餐账本，以及 9 个可插拔通用 Agent 能力模块**。
+核心特性：**双端分离（官网落地页 + 用户工作台 + 运维管理后台，均采用独立路径路由与持久化布局）、独立登录路由、全栈中英文国际化（`/zh` & `/en` + `Accept-Language` + 双语业务字段与后台一键 AI 翻译）、统一分类字典管理、异步执行队列 + SSE 断线恢复、多供应商路由与测速、执行级可观测与成本估算、积分与套餐账本，以及 9 个可插拔通用 Agent 能力模块**。
 
 ---
 
@@ -114,10 +114,10 @@ pnpm dev:admin
 | 模块名 | 说明 | 后端路径 |
 | :--- | :--- | :--- |
 | `mcp` | 标准 MCP Server（Streamable HTTP / SSE）外部工具动态接入与后台管理 | `backend/zomeli/modules/mcp/` |
-| `rag` | 知识库（个人 + 后台公共 + 指定用户授权、中英文混合检索、多模态向量与重建索引） | `backend/zomeli/modules/rag/` |
+| `rag` | 知识库（个人 + 后台公共 + 指定用户授权、双语文档分类、中英文混合检索、多模态向量与重建索引） | `backend/zomeli/modules/rag/` |
 | `hitl` | 执行中人工确认（Checkpoint 挂起、前端确认/改参/拒绝卡片、无缝恢复） | `backend/zomeli/modules/hitl/` |
-| `skills` | 多文件技能包（ZIP 导入导出、AI 生成、后台定向授权） | `backend/zomeli/modules/skills/` |
-| `memory` | 跨会话长期记忆（对话后自动提炼、冲突更新、用户手动管理） | `backend/zomeli/modules/memory/` |
+| `skills` | 多文件技能包（ZIP 导入导出、AI 生成、中英双语展示与分类、后台定向授权） | `backend/zomeli/modules/skills/` |
+| `memory` | 跨会话长期记忆（对话后自动提炼、动态自定义分类、冲突更新、用户与管理后台双端管理） | `backend/zomeli/modules/memory/` |
 | `tool_discovery` | 按需工具发现 `tool_search` 与工具策略分级 | `backend/zomeli/modules/tool_discovery/` |
 | `interactive` | 结构化交互卡片（待办清单、澄清选项卡片、安全 HTML 卡片） | `backend/zomeli/modules/interactive/` |
 | `media` | 多模态图片 / 连续套图 / 视频生成与前置确认 | `backend/zomeli/modules/builtins.py` |
@@ -127,13 +127,15 @@ pnpm dev:admin
 
 ## 四、官网落地页、独立登录与全栈中英国际化
 
-- **未登录官网落地页 & 独立登录路由**：
+- **未登录官网落地页 & 独立路径路由**：
   - 未登录访问 `/`（自动跳转 `/zh` 或 `/en`）展示完整的产品落地页（Hero 快捷试玩输入框、多形态真实产出 Showcase、能力矩阵、工作流说明与 CTA），支持点击示例 prompt 自动携带至登录后直接进入工作台开聊。
-  - 独立登录页 `/[locale]/login`（含 `/login` 兼容跳转），已登录态自动进入对话工作台；未登录在落地页触发登录也可通过弹窗或独立路由无缝衔接。
-- **全栈中英文国际化（i18n）**：
+  - 用户端工作台采用独立路径路由（`/[locale]` 新对话、`/[locale]/c/[id]` 会话详情、`/[locale]/library` 资产库、`/[locale]/home` 落地页、`/[locale]/login` 独立登录），配合客户端状态缓存消除中英文切换闪烁，并提供右上角账户胶囊与积分下拉浮层。
+  - 管理后台采用持久化 `AdminShell` 与独立路径路由（`/users`、`/ai/*`、`/mcp`、`/rag`、`/skills`、`/memories`、`/categories` 等），并在「分类管理」页统一维护技能、长期记忆与知识库三类双语分类字典（自动联动模块开关）。
+- **全栈中英文国际化（i18n）与一键翻译**：
   - **前端双语路由与文案包**：独立工作区包 `frontend/packages/i18n/`（`@zomeli/i18n`），包含 `config.ts`（品牌名 `BRAND_NAME`、语言解析与路径工具）、`locales/web.ts` 与 `locales/landing.ts`。
   - **路由策略**：Next.js `proxy.ts` 自动将 `/` 与 `/login` 按 `NEXT_PUBLIC_DEFAULT_LOCALE`（支持 `zh` 国内默认、`en` 海外默认、`auto` 跟随浏览器 `Accept-Language`）重定向至 `/zh/*` 或 `/en/*`，页面内置语言切换器并持久化至 Cookie。
-  - **后端 `Accept-Language` 适配**：`backend/zomeli/i18n.py` 自动识别请求头 `Accept-Language` 与 Cookie，本地化 HTTP 错误提示、SSE 实时执行进度文案、默认新对话标题、快捷追问建议，并向模型注入回复语言偏好指令。
+  - **后端 `Accept-Language` 与双语数据**：`backend/zomeli/i18n.py` 自动识别请求头 `Accept-Language` 与 Cookie，本地化 HTTP 错误提示、SSE 实时执行进度与引用溯源文案、默认新对话标题、快捷追问建议，并向模型注入回复语言偏好指令；套餐、技能及各类分类字典均内置中英双语字段并按请求语言动态返回。
+  - **后台一键 AI 翻译**：提供 `POST /api/admin/translate` 管理端接口，复用当前已配置的文本模型在套餐管理、技能管理与分类管理表单中一键完成中英文互译。
 
 ---
 

@@ -1,10 +1,39 @@
 "use client";
 
-import { api, formatDateTime, getErrorMessage, json, type AgentSkill, type AgentSkillFile } from "@zomeli/api";
-import { DeleteOutlined, DownloadOutlined, EditOutlined, FolderOpenOutlined, PlusOutlined, ReloadOutlined, ThunderboltOutlined, UploadOutlined } from "@ant-design/icons";
-import { Alert, Button, Drawer, Form, Input, Modal, Popconfirm, Radio, Select, Space, Switch, Table, Tag, Typography, message } from "antd";
+import { api, formatDateTime, getErrorMessage, json, type AgentSkill, type AgentSkillFile, type SkillCategory } from "@zomeli/api";
+import {
+  DeleteOutlined,
+  DownloadOutlined,
+  EditOutlined,
+  FolderOpenOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  TagsOutlined,
+  ThunderboltOutlined,
+  TranslationOutlined,
+  UploadOutlined,
+} from "@ant-design/icons";
+import {
+  Alert,
+  Button,
+  Divider,
+  Drawer,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Radio,
+  Select,
+  Space,
+  Switch,
+  Table,
+  Tag,
+  Typography,
+  message,
+} from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type SkillFormValues = {
   key?: string;
@@ -23,7 +52,9 @@ type SkillFormValues = {
 type AdminUserLite = { id: string; email: string };
 
 export function SkillsPanel() {
+  const router = useRouter();
   const [items, setItems] = useState<AgentSkill[]>([]);
+  const [categories, setCategories] = useState<SkillCategory[]>([]);
   const [users, setUsers] = useState<AdminUserLite[]>([]);
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -31,6 +62,7 @@ export function SkillsPanel() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<AgentSkill | null>(null);
   const [saving, setSaving] = useState(false);
+  const [translatingSkill, setTranslatingSkill] = useState(false);
 
   const [genPrompt, setGenPrompt] = useState("");
   const [generating, setGenerating] = useState(false);
@@ -48,11 +80,13 @@ export function SkillsPanel() {
     setLoading(true);
     setError("");
     try {
-      const [skillsList, usersList] = await Promise.all([
+      const [skillsList, catList, usersList] = await Promise.all([
         api<AgentSkill[]>("/admin/skills"),
+        api<SkillCategory[]>("/admin/skill-categories").catch(() => []),
         api<AdminUserLite[]>("/admin/users").catch(() => []),
       ]);
       setItems(skillsList);
+      setCategories(catList);
       setUsers(usersList);
     } catch (cause) {
       setError(getErrorMessage(cause, "加载技能列表失败"));
@@ -65,15 +99,40 @@ export function SkillsPanel() {
     void load();
   }, [load]);
 
+  const categoryOptions = useMemo(() => {
+    const opts = categories.map(c => ({
+      value: c.name,
+      label: c.name_en ? `${c.name} · ${c.name_en}` : c.name,
+      name_en: c.name_en,
+    }));
+    const currentCat = editing?.category;
+    if (currentCat && !opts.some(o => o.value === currentCat)) {
+      opts.push({
+        value: currentCat,
+        label: editing?.category_en ? `${currentCat} · ${editing.category_en}` : currentCat,
+        name_en: editing?.category_en ?? "",
+      });
+    }
+    return opts;
+  }, [categories, editing]);
+
+  function resolveCategoryEn(catName: string): string {
+    const found = categories.find(c => c.name === catName);
+    if (found?.name_en) return found.name_en;
+    if (editing && editing.category === catName && editing.category_en) return editing.category_en;
+    return catName === "通用" ? "General" : catName;
+  }
+
   function openCreate() {
     setEditing(null);
     setGenPrompt("");
+    const firstCat = categories[0];
     form.setFieldsValue({
       key: "",
       name: "",
       name_en: "",
-      category: "通用",
-      category_en: "General",
+      category: firstCat?.name ?? "通用",
+      category_en: firstCat?.name_en ?? "General",
       description: "",
       description_en: "",
       content: "",
@@ -92,7 +151,7 @@ export function SkillsPanel() {
       name: row.name,
       name_en: row.name_en ?? "",
       category: row.category,
-      category_en: row.category_en ?? "",
+      category_en: row.category_en || resolveCategoryEn(row.category),
       description: row.description,
       description_en: row.description_en ?? "",
       content: row.content,
@@ -101,6 +160,34 @@ export function SkillsPanel() {
       enabled: row.enabled,
     });
     setModalOpen(true);
+  }
+
+  async function translateSkillFields() {
+    const name = String(form.getFieldValue("name") ?? "").trim();
+    const description = String(form.getFieldValue("description") ?? "").trim();
+    const fields: Record<string, string> = {};
+    if (name) fields.name = name;
+    if (description) fields.description = description;
+    if (!Object.keys(fields).length) {
+      toast.warning("请先填写中文技能名称或简介");
+      return;
+    }
+    setTranslatingSkill(true);
+    try {
+      const res = await api<{ translations: Record<string, string> }>(
+        "/admin/translate",
+        json("POST", { fields, source_lang: "zh", target_lang: "en", context: "AI agent skill name and short description" }),
+      );
+      const patch: Partial<SkillFormValues> = {};
+      if (res.translations.name) patch.name_en = res.translations.name;
+      if (res.translations.description) patch.description_en = res.translations.description;
+      form.setFieldsValue(patch);
+      toast.success("已自动翻译并填充英文内容");
+    } catch (cause) {
+      toast.error(getErrorMessage(cause, "自动翻译失败"));
+    } finally {
+      setTranslatingSkill(false);
+    }
   }
 
   async function handleImport(file: File | undefined) {
@@ -142,11 +229,12 @@ export function SkillsPanel() {
         "/admin/skills/generate",
         json("POST", { prompt: genPrompt.trim() }),
       );
+      const matchedCat = categories.find(c => c.name === draft.category) ?? categories[0];
       form.setFieldsValue({
         name: draft.name,
         name_en: draft.name_en || "",
-        category: draft.category || "通用",
-        category_en: draft.category_en || "General",
+        category: matchedCat?.name ?? draft.category ?? "通用",
+        category_en: matchedCat?.name_en ?? draft.category_en ?? "General",
         description: draft.description || "",
         description_en: draft.description_en || "",
         content: draft.content,
@@ -174,13 +262,14 @@ export function SkillsPanel() {
 
   async function save(values: SkillFormValues) {
     setSaving(true);
+    const catEn = resolveCategoryEn(values.category);
     try {
       if (editing) {
         await api<AgentSkill>(`/admin/skills/${editing.id}`, json("PATCH", {
           name: values.name,
           name_en: values.name_en,
           category: values.category,
-          category_en: values.category_en,
+          category_en: catEn,
           description: values.description,
           description_en: values.description_en,
           content: values.content,
@@ -195,7 +284,7 @@ export function SkillsPanel() {
           name: values.name,
           name_en: values.name_en,
           category: values.category,
-          category_en: values.category_en,
+          category_en: catEn,
           description: values.description,
           description_en: values.description_en,
           content: values.content,
@@ -231,6 +320,11 @@ export function SkillsPanel() {
     } catch (cause) {
       toast.error(getErrorMessage(cause));
     }
+  }
+
+  function openCategoryManager() {
+    setModalOpen(false);
+    router.push("/categories?tab=skill");
   }
 
   const columns: ColumnsType<AgentSkill> = [
@@ -332,8 +426,9 @@ export function SkillsPanel() {
         <Typography.Text type="secondary">
           管理平台技能包（支持单文件 `.md` 与多文件 `.zip` 技能包、AI 总结生成及按用户定向授权）。
         </Typography.Text>
-        <Space>
+        <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading}>刷新</Button>
+          <Button icon={<TagsOutlined />} onClick={openCategoryManager}>分类管理</Button>
           <Button icon={<UploadOutlined />} loading={importing} onClick={() => fileInputRef.current?.click()}>导入 .md / .zip</Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建平台技能</Button>
         </Space>
@@ -373,6 +468,12 @@ export function SkillsPanel() {
               <Input maxLength={60} placeholder="留空自动按 ID 索引" />
             </Form.Item>
           )}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>填写中文名称与简介后可一键翻译为英文</Typography.Text>
+            <Button size="small" icon={<TranslationOutlined />} loading={translatingSkill} onClick={() => void translateSkillFields()}>
+              一键翻译为英文
+            </Button>
+          </div>
           <Space style={{ display: "flex" }} size={12}>
             <Form.Item name="name" label="技能名称（中文）" rules={[{ required: true, whitespace: true, message: "请输入中文技能名称" }]} style={{ flex: 1 }}>
               <Input maxLength={80} placeholder="如：小红书爆款标题" />
@@ -381,14 +482,27 @@ export function SkillsPanel() {
               <Input maxLength={80} placeholder="e.g. Viral Headline Writer" />
             </Form.Item>
           </Space>
-          <Space style={{ display: "flex" }} size={12}>
-            <Form.Item name="category" label="分类（中文）" rules={[{ required: true, whitespace: true, message: "请输入中文分类" }]} style={{ flex: 1 }}>
-              <Input maxLength={40} placeholder="如：文案" />
-            </Form.Item>
-            <Form.Item name="category_en" label="分类（English）" rules={[{ required: true, whitespace: true, message: "请输入英文分类" }]} style={{ flex: 1 }}>
-              <Input maxLength={40} placeholder="e.g. Copywriting" />
-            </Form.Item>
-          </Space>
+          <Form.Item name="category" label="技能分类" rules={[{ required: true, message: "请选择技能分类" }]}>
+            <Select
+              placeholder="选择技能分类（自动关联中英文）"
+              options={categoryOptions}
+              onChange={val => form.setFieldValue("category_en", resolveCategoryEn(val))}
+              popupRender={menu => (
+                <>
+                  {menu}
+                  <Divider style={{ margin: "6px 0" }} />
+                  <div style={{ padding: "0 6px 4px" }}>
+                    <Button type="link" size="small" icon={<TagsOutlined />} onClick={openCategoryManager}>
+                      管理技能分类
+                    </Button>
+                  </div>
+                </>
+              )}
+            />
+          </Form.Item>
+          <Form.Item name="category_en" hidden>
+            <Input />
+          </Form.Item>
           <Form.Item name="scope" label="可见范围">
             <Radio.Group>
               <Radio value="global">全员共享</Radio>

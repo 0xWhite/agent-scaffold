@@ -1,6 +1,6 @@
 "use client";
 
-import { api, getErrorMessage, json, type AgentSkill, type AgentSkillFile } from "@zomeli/api";
+import { api, getErrorMessage, json, type AgentSkill, type AgentSkillFile, type SkillCategory } from "@zomeli/api";
 import { ArrowLeft, Check, Download, FileCode2, FolderArchive, Pencil, Plus, Sparkles, Trash2, Upload, Wand2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./locale";
@@ -8,6 +8,7 @@ import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Alert } from "./ui/feedback";
 import { Input } from "./ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Textarea } from "./ui/textarea";
 
 type Mode = "list" | "generate" | "edit" | "files";
@@ -34,6 +35,7 @@ export function SkillsDialog({
   };
 
   const [skills, setSkills] = useState<AgentSkill[]>([]);
+  const [categories, setCategories] = useState<SkillCategory[]>([]);
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState("");
@@ -58,8 +60,12 @@ export function SkillsDialog({
     setLoading(true);
     setError("");
     try {
-      const list = await api<AgentSkill[]>("/skills");
+      const [list, cats] = await Promise.all([
+        api<AgentSkill[]>("/skills"),
+        api<SkillCategory[]>("/skill-categories").catch(() => []),
+      ]);
       setSkills(list);
+      setCategories(cats);
       onSkillsLoaded?.(list);
     } catch (cause) {
       setError(getErrorMessage(cause, t("skills.loadFailed")));
@@ -80,7 +86,7 @@ export function SkillsDialog({
   function startCreate() {
     setEditing("new");
     setName("");
-    setCategory(t("skills.defaultCategory"));
+    setCategory(categories[0]?.name ?? t("skills.defaultCategory"));
     setDescription("");
     setContent("");
     setError("");
@@ -90,7 +96,8 @@ export function SkillsDialog({
   function startEdit(skill: AgentSkill) {
     setEditing(skill);
     setName(skill.name);
-    setCategory(skill.category);
+    const matchedCat = categories.find(c => c.name === skill.category || c.name_en === skill.category || c.label === skill.category);
+    setCategory(matchedCat?.name ?? skill.category);
     setDescription(skill.description);
     setContent(skill.content);
     setError("");
@@ -159,9 +166,11 @@ export function SkillsDialog({
     setSaving(true);
     setError("");
     try {
+      const matchedCat = categories.find(c => c.name === category);
       const payload = {
         name: name.trim(),
         category: category.trim() || t("skills.defaultCategory"),
+        category_en: matchedCat?.name_en ?? "",
         description: description.trim(),
         content: content.trim(),
       };
@@ -365,7 +374,25 @@ export function SkillsDialog({
                 </label>
                 <label className="space-y-1.5 text-xs font-medium text-muted">
                   <span className="block">{t("skills.categoryLabel")}</span>
-                  <Input value={category} onChange={e => setCategory(e.target.value)} maxLength={40} placeholder={t("skills.categoryPlaceholder")} />
+                  {categories.length > 0 ? (
+                    <Select value={category} onValueChange={setCategory}>
+                      <SelectTrigger className="w-full bg-canvas">
+                        <SelectValue placeholder={t("skills.categoryPlaceholder")} />
+                      </SelectTrigger>
+                      <SelectContent className="z-50">
+                        {!categories.some(c => c.name === category) && category && (
+                          <SelectItem value={category}>{category}</SelectItem>
+                        )}
+                        {categories.map(cat => (
+                          <SelectItem key={cat.id} value={cat.name}>
+                            {cat.label || cat.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input value={category} onChange={e => setCategory(e.target.value)} maxLength={40} placeholder={t("skills.categoryPlaceholder")} />
+                  )}
                 </label>
               </div>
               <label className="block space-y-1.5 text-xs font-medium text-muted">

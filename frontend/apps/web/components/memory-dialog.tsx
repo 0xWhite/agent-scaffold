@@ -1,15 +1,15 @@
 "use client";
 
-import { api, getErrorMessage, json, type UserMemory } from "@zomeli/api";
+import { api, getErrorMessage, json, type MemoryCategoryItem, type UserMemory } from "@zomeli/api";
 import { Brain, Plus, Sparkles, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useI18n } from "./locale";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Alert } from "./ui/feedback";
 import { Textarea } from "./ui/textarea";
 
-const CATEGORIES: UserMemory["category"][] = ["preference", "profile", "fact", "goal", "other"];
+const FALLBACK_KEYS = ["preference", "profile", "fact", "goal", "other"] as const;
 
 export function MemoryDialog({
   open,
@@ -18,14 +18,14 @@ export function MemoryDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { t } = useI18n();
-  const categoryLabels: Record<UserMemory["category"], string> = {
+  const { locale, t } = useI18n();
+  const fallbackLabels: Record<string, string> = useMemo(() => ({
     preference: t("memory.catPreference"),
     profile: t("memory.catProfile"),
     fact: t("memory.catFact"),
     goal: t("memory.catGoal"),
     other: t("memory.catOther"),
-  };
+  }), [t]);
   const sourceLabels: Record<UserMemory["source"], string> = {
     manual: t("memory.srcManual"),
     tool: t("memory.srcTool"),
@@ -33,13 +33,14 @@ export function MemoryDialog({
   };
 
   const [items, setItems] = useState<UserMemory[]>([]);
+  const [categories, setCategories] = useState<MemoryCategoryItem[]>([]);
   const [autoExtract, setAutoExtract] = useState(true);
   const [savingSetting, setSavingSetting] = useState(false);
   const [showManualForm, setShowManualForm] = useState(false);
   const [filter, setFilter] = useState<string>("all");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [category, setCategory] = useState<UserMemory["category"]>("preference");
+  const [category, setCategory] = useState<string>("preference");
   const [content, setContent] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -47,22 +48,45 @@ export function MemoryDialog({
     setLoading(true);
     setError("");
     try {
-      const [list, setting] = await Promise.all([
+      const [list, setting, catList] = await Promise.all([
         api<UserMemory[]>("/memories"),
         api<{ auto_extract: boolean }>("/memories/settings").catch(() => ({ auto_extract: true })),
+        api<MemoryCategoryItem[]>("/memory-categories").catch(() => []),
       ]);
       setItems(list);
       setAutoExtract(Boolean(setting.auto_extract));
+      setCategories(catList);
+      if (catList.length > 0 && !catList.some(c => c.key === category)) {
+        setCategory(catList[0]!.key);
+      }
     } catch (cause) {
       setError(getErrorMessage(cause, t("memory.loadFailed")));
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [category, t]);
 
   useEffect(() => {
     if (open) void load();
-  }, [open, load]);
+  }, [open, load, locale]);
+
+  const categoryList = useMemo(() => {
+    if (categories.length > 0) {
+      return categories.map(c => ({
+        key: c.key,
+        label: c.label || (locale === "en" ? (c.name_en || c.name) : c.name),
+      }));
+    }
+    return FALLBACK_KEYS.map(key => ({ key, label: fallbackLabels[key] ?? key }));
+  }, [categories, fallbackLabels, locale]);
+
+  const categoryLabels = useMemo(() => {
+    const map: Record<string, string> = { ...fallbackLabels };
+    for (const c of categoryList) {
+      map[c.key] = c.label;
+    }
+    return map;
+  }, [categoryList, fallbackLabels]);
 
   async function toggleAutoExtract() {
     const next = !autoExtract;
@@ -169,14 +193,14 @@ export function MemoryDialog({
               >
                 {t("memory.allCount", { count: items.length })}
               </button>
-              {CATEGORIES.map(cat => (
+              {categoryList.map(cat => (
                 <button
-                  key={cat}
+                  key={cat.key}
                   type="button"
-                  onClick={() => setFilter(cat)}
-                  className={`rounded-full px-2.5 py-1 transition-colors ${filter === cat ? "bg-elevated font-medium text-ink" : "text-muted hover:text-ink"}`}
+                  onClick={() => setFilter(cat.key)}
+                  className={`rounded-full px-2.5 py-1 transition-colors ${filter === cat.key ? "bg-elevated font-medium text-ink" : "text-muted hover:text-ink"}`}
                 >
-                  {categoryLabels[cat]}
+                  {cat.label}
                 </button>
               ))}
             </div>
@@ -188,14 +212,14 @@ export function MemoryDialog({
           {showManualForm && (
             <form className="space-y-3 rounded-xl border border-line-soft bg-elevated/30 p-3.5" onSubmit={addMemory}>
               <div className="flex flex-wrap items-center gap-1.5">
-                {CATEGORIES.map(cat => (
+                {categoryList.map(cat => (
                   <button
-                    key={cat}
+                    key={cat.key}
                     type="button"
-                    onClick={() => setCategory(cat)}
-                    className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${category === cat ? "border-line-strong bg-primary text-on-primary font-medium" : "border-line bg-surface text-muted hover:text-ink"}`}
+                    onClick={() => setCategory(cat.key)}
+                    className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${category === cat.key ? "border-line-strong bg-primary text-on-primary font-medium" : "border-line bg-surface text-muted hover:text-ink"}`}
                   >
-                    {categoryLabels[cat]}
+                    {cat.label}
                   </button>
                 ))}
               </div>

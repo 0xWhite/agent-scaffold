@@ -1,7 +1,7 @@
 import type { AiView } from "./ai-management";
 
 export type Collection = "users" | "admins" | "executions" | "ledger";
-export type AdminView = "dashboard" | Collection | "package-plans" | "pricing" | "mcp" | "rag" | "skills" | AiView;
+export type AdminView = "dashboard" | Collection | "package-plans" | "pricing" | "mcp" | "rag" | "skills" | "memories" | "categories" | AiView;
 
 export const isAiView = (view: AdminView): view is AiView => view.startsWith("ai-");
 
@@ -18,6 +18,8 @@ export const VIEW_TITLES: Record<AdminView, string> = {
   mcp: "MCP 工具",
   rag: "知识库管理",
   skills: "Skill 技能",
+  memories: "长期记忆",
+  categories: "分类管理",
   pricing: "积分定价",
   users: "用户管理",
   "package-plans": "套餐管理",
@@ -41,6 +43,8 @@ export const VIEW_PATHS: Record<AdminView, string> = {
   mcp: "/mcp",
   rag: "/rag",
   skills: "/skills",
+  memories: "/memories",
+  categories: "/categories",
 };
 
 const PATH_TO_VIEW = new Map<string, AdminView>(
@@ -61,7 +65,7 @@ export function viewFromPathname(pathname: string): AdminView {
 export function groupOfView(view: AdminView): string | null {
   if (view === "users" || view === "admins") return "accounts";
   if (view === "package-plans" || view === "pricing" || view === "ledger") return "billing";
-  if (view === "mcp" || view === "rag" || view === "skills" || isAiView(view)) return "ai";
+  if (view === "mcp" || view === "rag" || view === "skills" || view === "memories" || view === "categories" || isAiView(view)) return "ai";
   return null;
 }
 

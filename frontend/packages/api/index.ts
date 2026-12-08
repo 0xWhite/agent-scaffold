@@ -412,10 +412,22 @@ export type McpServer = {
   updated_at: string;
 };
 
+export type RagCategory = {
+  id: string;
+  name: string;
+  name_en: string;
+  label?: string;
+  sort_order: number;
+  document_count?: number;
+  created_at?: string;
+};
+
 export type RagDocument = {
   id: string;
   scope: "personal" | "global" | "restricted";
   readonly?: boolean;
+  category?: string;
+  category_en?: string;
   title: string;
   filename: string;
   mime: string;
@@ -601,6 +613,16 @@ export type PriceState = PriceSnapshot & { published: PriceEvent | null };
 export type PriceChange = { object: string; before: Record<string, unknown> | string | null; after: Record<string, unknown> | string | null };
 export type PriceDetail = PriceSnapshot & { event: PriceEvent; changes: PriceChange[] };
 
+export type SkillCategory = {
+  id: string;
+  name: string;
+  name_en: string;
+  label?: string;
+  sort_order: number;
+  skill_count?: number;
+  created_at?: string;
+};
+
 export type AgentSkillFile = {
   id: number;
   path: string;
@@ -628,9 +650,21 @@ export type AgentSkill = {
   updated_at: string | null;
 };
 
+export type MemoryCategoryItem = {
+  id: string;
+  key: string;
+  name: string;
+  name_en: string;
+  label?: string;
+  sort_order: number;
+  memory_count?: number;
+  system?: boolean;
+  created_at?: string | null;
+};
+
 export type UserMemory = {
   id: string;
-  category: "preference" | "profile" | "fact" | "goal" | "other";
+  category: string;
   content: string;
   confidence: number;
   source: "manual" | "tool" | "auto";
@@ -638,6 +672,22 @@ export type UserMemory = {
   enabled: boolean;
   created_at: string;
   updated_at: string;
+};
+
+export type AdminUserMemory = UserMemory & {
+  user_id: string;
+  user_email: string;
+  user_auto_extract: boolean;
+};
+
+export type AdminMemoriesResponse = {
+  summary: {
+    total: number;
+    enabled: number;
+    users_with_memories: number;
+    by_source: { auto: number; manual: number; tool: number };
+  };
+  items: AdminUserMemory[];
 };
 
 export type TodoItem = {
@@ -656,4 +706,4 @@ export type InteractiveUiPayload = {
   title: string;
   html: string;
 };
-export * from "./site.config";
+export * from "./site.config.ts";

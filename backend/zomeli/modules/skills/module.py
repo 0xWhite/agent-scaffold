@@ -7,13 +7,13 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import delete, exists, func, or_, select
+from sqlalchemy import delete, exists, func, or_, select, update
 
 from ...agent_tools import ToolDef, ToolExecutionContext, ToolRegistry, ToolResult
 from ...ai_settings import active_settings, bind
 from ...auth import principal
 from ...common import timestamp
-from ...db import AgentSkill, AgentSkillFile, AgentSkillGrant, User, now
+from ...db import AgentSkill, AgentSkillFile, AgentSkillGrant, SkillCategory, User, now
 from ...i18n import Locale, request_locale
 from ...provider_catalog import runtime_text_provider
 from ...providers import Model
@@ -66,6 +66,18 @@ class AdminSkillUpdate(SkillUpdate):
 
 class SkillGenerateRequest(BaseModel):
     prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=4, max_length=6000)]
+
+
+class SkillCategoryCreate(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+    name_en: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+    sort_order: int = Field(default=0, ge=-1000, le=10000)
+
+
+class SkillCategoryUpdate(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)] | None = None
+    name_en: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)] | None = None
+    sort_order: int | None = Field(default=None, ge=-1000, le=10000)
 
 
 class ListSkillsArgs(BaseModel):
@@ -311,6 +323,24 @@ class SkillModule(AgentModule):
         router = APIRouter()
         scoped_db = ctx.scoped_db
 
+        @router.get("/api/skill-categories")
+        def get_user_skill_categories(request: Request, db=scoped_db):
+            principal(db, request)
+            locale = request_locale(request)
+            rows = db.scalars(
+                select(SkillCategory).order_by(SkillCategory.sort_order.asc(), SkillCategory.created_at.asc())
+            ).all()
+            return [
+                {
+                    "id": r.id,
+                    "name": r.name,
+                    "name_en": r.name_en,
+                    "label": (r.name_en or r.name) if locale == "en" else r.name,
+                    "sort_order": r.sort_order,
+                }
+                for r in rows
+            ]
+
         @router.get("/api/skills")
         def get_user_skills(request: Request, db=scoped_db):
             user = principal(db, request)
@@ -468,6 +498,97 @@ class SkillModule(AgentModule):
             db.commit()
 
         # ---------------- Admin endpoints ----------------
+        @router.get("/api/admin/skill-categories")
+        def admin_list_skill_categories(request: Request, db=scoped_db):
+            principal(db, request, "admin")
+            rows = db.scalars(
+                select(SkillCategory).order_by(SkillCategory.sort_order.asc(), SkillCategory.created_at.asc())
+            ).all()
+            count_rows = db.execute(
+                select(AgentSkill.category, func.count(AgentSkill.id)).group_by(AgentSkill.category)
+            ).all()
+            counts = {cat: int(cnt) for cat, cnt in count_rows}
+            return [
+                {
+                    "id": r.id,
+                    "name": r.name,
+                    "name_en": r.name_en,
+                    "sort_order": r.sort_order,
+                    "skill_count": counts.get(r.name, 0),
+                    "created_at": timestamp(r.created_at),
+                }
+                for r in rows
+            ]
+
+        @router.post("/api/admin/skill-categories", status_code=201)
+        def admin_create_skill_category(body: SkillCategoryCreate, request: Request, db=scoped_db):
+            principal(db, request, "admin")
+            if db.scalar(select(SkillCategory.id).where(SkillCategory.name == body.name)):
+                raise HTTPException(409, f"分类「{body.name}」已存在")
+            row = SkillCategory(
+                name=body.name,
+                name_en=body.name_en,
+                sort_order=body.sort_order,
+                created_at=now(),
+            )
+            db.add(row)
+            db.commit()
+            db.refresh(row)
+            return {
+                "id": row.id,
+                "name": row.name,
+                "name_en": row.name_en,
+                "sort_order": row.sort_order,
+                "skill_count": 0,
+                "created_at": timestamp(row.created_at),
+            }
+
+        @router.patch("/api/admin/skill-categories/{category_id}")
+        def admin_update_skill_category(category_id: str, body: SkillCategoryUpdate, request: Request, db=scoped_db):
+            principal(db, request, "admin")
+            row = db.get(SkillCategory, category_id)
+            if row is None:
+                raise HTTPException(404, "找不到该分类")
+            old_name = row.name
+            if body.name is not None and body.name != row.name:
+                if db.scalar(select(SkillCategory.id).where(SkillCategory.name == body.name, SkillCategory.id != category_id)):
+                    raise HTTPException(409, f"分类「{body.name}」已存在")
+                row.name = body.name
+            if body.name_en is not None:
+                row.name_en = body.name_en
+            if body.sort_order is not None:
+                row.sort_order = body.sort_order
+            # Keep existing skills referencing this category synced with renamed zh/en labels
+            if body.name is not None or body.name_en is not None:
+                db.execute(
+                    update(AgentSkill)
+                    .where(AgentSkill.category == old_name)
+                    .values(category=row.name, category_en=row.name_en)
+                )
+            db.commit()
+            db.refresh(row)
+            skill_count = int(db.scalar(select(func.count(AgentSkill.id)).where(AgentSkill.category == row.name)) or 0)
+            return {
+                "id": row.id,
+                "name": row.name,
+                "name_en": row.name_en,
+                "sort_order": row.sort_order,
+                "skill_count": skill_count,
+                "created_at": timestamp(row.created_at),
+            }
+
+        @router.delete("/api/admin/skill-categories/{category_id}", status_code=204)
+        def admin_delete_skill_category(category_id: str, request: Request, db=scoped_db):
+            principal(db, request, "admin")
+            row = db.get(SkillCategory, category_id)
+            if row is None:
+                raise HTTPException(404, "找不到该分类")
+            in_use = int(db.scalar(select(func.count(AgentSkill.id)).where(AgentSkill.category == row.name)) or 0)
+            if in_use > 0:
+                raise HTTPException(409, f"分类「{row.name}」下还有 {in_use} 个技能，请先调整这些技能的分类后再删除")
+            db.delete(row)
+            db.commit()
+
         @router.get("/api/admin/skills")
         def admin_list_skills(request: Request, db=scoped_db):
             principal(db, request, "admin")

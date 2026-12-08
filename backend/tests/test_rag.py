@@ -405,3 +405,60 @@ def test_ark_multimodal_embedding_vision_adapter():
     vecs = asyncio.run(client.embed(["测试文本一", "测试文本二"]))
     assert vecs == [[0.25, 0.75], [0.25, 0.75]]
     assert seen_paths == ["/api/v3/embeddings/multimodal", "/api/v3/embeddings/multimodal"]
+
+
+def test_rag_categories_crud_cascade_and_localization(tmp_path, monkeypatch):
+    url = f"sqlite:///{tmp_path / 'rag_cats.sqlite3'}"
+    _upgrade(monkeypatch, url)
+    app = create_app(url, background=False)
+
+    with app.state.sessions.begin() as db:
+        create_admin(db, "admin@example.com", "a-secure-password")
+        create_user(db, "alice@example.com", "a-secure-password", 10)
+
+    with TestClient(app) as admin, TestClient(app) as alice:
+        login(admin, "admin", scope="admin")
+        login(alice, "alice", scope="user")
+
+        # Seeded categories localize by Accept-Language
+        cats_en = alice.get("/api/rag-categories", headers={"Accept-Language": "en"}).json()
+        assert len(cats_en) >= 5
+        assert any(c["name"] == "品牌规范" and c["label"] == "Brand Guide" for c in cats_en)
+
+        # Admin creates custom RAG category
+        created = admin.post(
+            "/api/admin/rag-categories",
+            json={"name": "竞品拆解", "name_en": "Competitor Notes", "sort_order": 5},
+        )
+        assert created.status_code == 201, created.text
+        cat_id = created.json()["id"]
+
+        # Alice creates a personal doc under this category
+        doc = alice.post(
+            "/api/rag/documents/text",
+            json={"title": "竞品 Q1 复盘", "content": "竞品主打极简视觉和早 C 晚 A 卖点。", "category": "竞品拆解"},
+        )
+        assert doc.status_code == 201, doc.text
+        doc_id = doc.json()["id"]
+
+        # User list localizes category in English
+        docs_en = alice.get("/api/rag/documents", headers={"Accept-Language": "en"}).json()
+        assert docs_en[0]["category"] == "Competitor Notes"
+
+        # In-use category cannot be deleted
+        assert admin.delete(f"/api/admin/rag-categories/{cat_id}").status_code == 409
+
+        # Admin renames category -> cascades to RagDocument
+        renamed = admin.patch(
+            f"/api/admin/rag-categories/{cat_id}",
+            json={"name": "竞品调研", "name_en": "Competitor Research"},
+        )
+        assert renamed.status_code == 200, renamed.text
+        docs_en_after = alice.get("/api/rag/documents", headers={"Accept-Language": "en"}).json()
+        assert docs_en_after[0]["category"] == "Competitor Research"
+        admin_filtered = admin.get("/api/admin/rag/documents?category=竞品调研").json()
+        assert len(admin_filtered) == 1 and admin_filtered[0]["id"] == doc_id
+
+        # Delete document -> category can now be deleted
+        assert alice.delete(f"/api/rag/documents/{doc_id}").status_code == 204
+        assert admin.delete(f"/api/admin/rag-categories/{cat_id}").status_code == 204

@@ -385,6 +385,16 @@ class McpServer(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class RagCategory(Base):
+    """Admin-managed bilingual category catalog for knowledge base documents."""
+    __tablename__ = "rag_categories"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    name: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    name_en: Mapped[str] = mapped_column(String(40), nullable=False, default="", server_default="")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class RagDocument(Base):
     """Knowledge base document supporting personal, global (public), and restricted (user-granted) scopes."""
     __tablename__ = "rag_documents"
@@ -396,6 +406,8 @@ class RagDocument(Base):
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), index=True)
     scope: Mapped[str] = mapped_column(String(20), default="personal", index=True)
     created_by_admin_id: Mapped[str | None] = mapped_column(ForeignKey("admin_accounts.id"))
+    category: Mapped[str] = mapped_column(String(40), default="通用", server_default="通用", index=True)
+    category_en: Mapped[str] = mapped_column(String(40), default="General", server_default="General")
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     filename: Mapped[str] = mapped_column(String(200), default="")
     mime: Mapped[str] = mapped_column(String(80), default="text/plain")
@@ -460,6 +472,16 @@ class ExecutionApproval(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
+class SkillCategory(Base):
+    """Admin-managed bilingual category catalog for agent skills."""
+    __tablename__ = "skill_categories"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    name: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    name_en: Mapped[str] = mapped_column(String(40), nullable=False, default="", server_default="")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class AgentSkill(Base):
     """Reusable instruction skill (admin-managed global or user-created personal)."""
     __tablename__ = "agent_skills"
@@ -511,6 +533,17 @@ class AgentSkillGrant(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     skill_id: Mapped[str] = mapped_column(ForeignKey("agent_skills.id", ondelete="CASCADE"))
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class MemoryCategory(Base):
+    """Admin-managed bilingual category catalog for long-term user memories."""
+    __tablename__ = "memory_categories"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    key: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    name_en: Mapped[str] = mapped_column(String(40), nullable=False, default="", server_default="")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 

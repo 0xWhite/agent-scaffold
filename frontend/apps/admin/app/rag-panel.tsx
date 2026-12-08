@@ -1,15 +1,17 @@
 "use client";
 
-import { api, formatDateTime, getErrorMessage, json, type Account, type AdminRagDocument, type AdminRagDocumentDetail } from "@zomeli/api";
-import { BookOutlined, PlusOutlined, SyncOutlined, UploadOutlined } from "@ant-design/icons";
-import { Alert, Button, Drawer, Form, Input, Modal, Popconfirm, Radio, Segmented, Select, Space, Spin, Table, Tag, Typography, message } from "antd";
+import { api, formatDateTime, getErrorMessage, json, type Account, type AdminRagDocument, type AdminRagDocumentDetail, type RagCategory } from "@zomeli/api";
+import { BookOutlined, PlusOutlined, SyncOutlined, TagsOutlined, UploadOutlined } from "@ant-design/icons";
+import { Alert, Button, Divider, Drawer, Form, Input, Modal, Popconfirm, Radio, Segmented, Select, Space, Spin, Table, Tag, Typography, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type ScopeFilter = "all" | "global" | "restricted" | "personal";
 
 type TextFormValues = {
   title: string;
+  category: string;
   content: string;
   scope: "global" | "restricted";
   user_ids?: string[];
@@ -17,6 +19,7 @@ type TextFormValues = {
 
 type EditFormValues = {
   title: string;
+  category: string;
   scope: "global" | "restricted";
   user_ids?: string[];
 };
@@ -28,13 +31,17 @@ const scopeTags: Record<AdminRagDocument["scope"], { label: string; color: strin
 };
 
 export function RagPanel() {
+  const router = useRouter();
   const [docs, setDocs] = useState<AdminRagDocument[]>([]);
+  const [categories, setCategories] = useState<RagCategory[]>([]);
   const [users, setUsers] = useState<Account[]>([]);
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [textOpen, setTextOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadCategory, setUploadCategory] = useState<string>("通用");
   const [uploadScope, setUploadScope] = useState<"global" | "restricted">("global");
   const [uploadUserIds, setUploadUserIds] = useState<string[]>([]);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -54,43 +61,100 @@ export function RagPanel() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [toast, contextHolder] = message.useMessage();
 
-  const load = useCallback(async (filter: ScopeFilter = scopeFilter) => {
+  const load = useCallback(async (filter: ScopeFilter = scopeFilter, catFilter: string = categoryFilter) => {
     setLoading(true);
     setError("");
     try {
-      const qs = filter === "all" ? "" : `?scope=${filter}`;
-      const [docList, userList] = await Promise.all([
+      const params = new URLSearchParams();
+      if (filter !== "all") params.set("scope", filter);
+      if (catFilter) params.set("category", catFilter);
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      const [docList, userList, catList] = await Promise.all([
         api<AdminRagDocument[]>(`/admin/rag/documents${qs}`),
         api<Account[]>("/admin/users"),
+        api<RagCategory[]>("/admin/rag-categories").catch(() => []),
       ]);
       setDocs(docList);
       setUsers(userList);
+      setCategories(catList);
     } catch (cause) {
       setError(getErrorMessage(cause, "加载知识库失败"));
     } finally {
       setLoading(false);
     }
-  }, [scopeFilter]);
+  }, [scopeFilter, categoryFilter]);
 
   useEffect(() => {
-    void load(scopeFilter);
-  }, [load, scopeFilter]);
+    void load(scopeFilter, categoryFilter);
+  }, [load, scopeFilter, categoryFilter]);
+
+  const defaultCategory = categories[0]?.name ?? "通用";
+
+  const categoryOptions = useMemo(() => {
+    const opts = categories.map(c => ({
+      value: c.name,
+      label: c.name_en ? `${c.name} · ${c.name_en}` : c.name,
+    }));
+    if (opts.length === 0) {
+      opts.push({ value: "通用", label: "通用 · General" });
+    }
+    if (editing?.category && !opts.some(o => o.value === editing.category)) {
+      opts.push({
+        value: editing.category,
+        label: editing.category_en ? `${editing.category} · ${editing.category_en}` : editing.category,
+      });
+    }
+    return opts;
+  }, [categories, editing]);
+
+  function resolveCategoryEn(catName: string): string {
+    const found = categories.find(c => c.name === catName);
+    if (found?.name_en) return found.name_en;
+    return catName === "通用" ? "General" : catName;
+  }
+
+  function renderCategoryDropdown(menu: React.ReactNode) {
+    return (
+      <>
+        {menu}
+        <Divider style={{ margin: "6px 0" }} />
+        <div style={{ padding: "0 6px 4px" }}>
+          <Button
+            type="link"
+            size="small"
+            icon={<TagsOutlined />}
+            onClick={() => {
+              setTextOpen(false);
+              setUploadOpen(false);
+              setEditing(null);
+              router.push("/categories?tab=rag");
+            }}
+          >
+            管理知识库分类
+          </Button>
+        </div>
+      </>
+    );
+  }
 
   async function createText(values: TextFormValues) {
     setSaving(true);
     try {
+      const cat = values.category || defaultCategory;
       await api<AdminRagDocument>(
         "/admin/rag/documents/text",
         json("POST", {
           title: values.title.trim(),
           content: values.content.trim(),
+          category: cat,
+          category_en: resolveCategoryEn(cat),
           scope: values.scope,
           user_ids: values.scope === "restricted" ? (values.user_ids ?? []) : [],
         }),
       );
       toast.success("知识库文档已创建并索引");
       setTextOpen(false);
-      await load(scopeFilter);
+      await load(scopeFilter, categoryFilter);
     } catch (cause) {
       toast.error(getErrorMessage(cause, "创建失败"));
     } finally {
@@ -107,6 +171,7 @@ export function RagPanel() {
     try {
       const form = new FormData();
       form.append("file", uploadFile);
+      form.append("category", uploadCategory || defaultCategory);
       form.append("scope", uploadScope);
       form.append("user_ids", uploadScope === "restricted" ? uploadUserIds.join(",") : "");
       await api<AdminRagDocument>("/admin/rag/documents", { method: "POST", body: form, timeoutMs: 60_000 });
@@ -115,7 +180,7 @@ export function RagPanel() {
       setUploadFile(null);
       setUploadUserIds([]);
       if (fileInputRef.current) fileInputRef.current.value = "";
-      await load(scopeFilter);
+      await load(scopeFilter, categoryFilter);
     } catch (cause) {
       toast.error(getErrorMessage(cause, "上传失败"));
     } finally {
@@ -132,10 +197,13 @@ export function RagPanel() {
     if (!editing) return;
     setSaving(true);
     try {
+      const cat = values.category || defaultCategory;
       await api<AdminRagDocument>(
         `/admin/rag/documents/${editing.id}`,
         json("PATCH", {
           title: values.title.trim(),
+          category: cat,
+          category_en: resolveCategoryEn(cat),
           ...(editing.scope !== "personal"
             ? { scope: values.scope, user_ids: values.scope === "restricted" ? (values.user_ids ?? []) : [] }
             : {}),
@@ -143,7 +211,7 @@ export function RagPanel() {
       );
       toast.success("已更新知识库权限与信息");
       setEditing(null);
-      await load(scopeFilter);
+      await load(scopeFilter, categoryFilter);
     } catch (cause) {
       toast.error(getErrorMessage(cause, "更新失败"));
     } finally {
@@ -253,6 +321,17 @@ export function RagPanel() {
       ),
     },
     {
+      title: "分类",
+      dataIndex: "category",
+      width: 120,
+      render: (cat: string | undefined, row) => (
+        <Space orientation="vertical" size={2}>
+          <Tag>{cat || "通用"}</Tag>
+          {row.category_en && <Typography.Text type="secondary" style={{ fontSize: 11 }}>{row.category_en}</Typography.Text>}
+        </Space>
+      ),
+    },
+    {
       title: "可见范围",
       dataIndex: "scope",
       width: 120,
@@ -323,8 +402,18 @@ export function RagPanel() {
               { label: "用户私有", value: "personal" },
             ]}
           />
+          <Select
+            value={categoryFilter}
+            onChange={setCategoryFilter}
+            style={{ width: 160 }}
+            options={[
+              { value: "", label: "全部分类" },
+              ...categoryOptions,
+            ]}
+          />
         </Space>
-        <Space>
+        <Space wrap>
+          <Button icon={<TagsOutlined />} onClick={() => router.push("/categories?tab=rag")}>分类管理</Button>
           <Popconfirm
             title="重建缺失或过期的知识库向量？"
             description="将使用当前配置的向量模型，为所有尚未匹配该模型的文档（含公共与用户文档）生成向量。"
@@ -332,7 +421,16 @@ export function RagPanel() {
           >
             <Button icon={<SyncOutlined />} loading={reindexingAll}>重建向量</Button>
           </Popconfirm>
-          <Button icon={<UploadOutlined />} onClick={() => { setUploadScope("global"); setUploadUserIds([]); setUploadFile(null); setUploadOpen(true); }}>
+          <Button
+            icon={<UploadOutlined />}
+            onClick={() => {
+              setUploadCategory(defaultCategory);
+              setUploadScope("global");
+              setUploadUserIds([]);
+              setUploadFile(null);
+              setUploadOpen(true);
+            }}
+          >
             上传文档
           </Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={() => { setTextScope("global"); setTextOpen(true); }}>
@@ -347,19 +445,22 @@ export function RagPanel() {
         columns={columns}
         dataSource={docs}
         pagination={{ pageSize: 20, showSizeChanger: false }}
-        scroll={{ x: 960 }}
+        scroll={{ x: 1080 }}
       />
 
       <Modal title="新建共享知识库文档" open={textOpen} onCancel={() => { if (!saving) setTextOpen(false); }} footer={null} destroyOnHidden>
         <Form
           layout="vertical"
-          initialValues={{ title: "", content: "", scope: "global", user_ids: [] }}
+          initialValues={{ title: "", category: defaultCategory, content: "", scope: "global", user_ids: [] }}
           onValuesChange={(changed: Partial<TextFormValues>) => { if (changed.scope) setTextScope(changed.scope); }}
           onFinish={values => void createText(values)}
           requiredMark={false}
         >
           <Form.Item name="title" label="文档标题" rules={[{ required: true, message: "请输入标题" }]}>
             <Input placeholder="例如：2026 品牌通用规范 / 客服 FAQ" maxLength={200} />
+          </Form.Item>
+          <Form.Item name="category" label="文档分类" rules={[{ required: true, message: "请选择文档分类" }]}>
+            <Select options={categoryOptions} popupRender={renderCategoryDropdown} />
           </Form.Item>
           <Form.Item name="scope" label="可见范围">
             <Radio.Group>
@@ -387,6 +488,16 @@ export function RagPanel() {
           <div>
             <Typography.Text strong style={{ display: "block", marginBottom: 8 }}>选择文件（PDF / MD / TXT / CSV，≤ 16 MB）</Typography.Text>
             <input ref={fileInputRef} type="file" accept=".txt,.md,.csv,.pdf" onChange={e => setUploadFile(e.target.files?.[0] ?? null)} />
+          </div>
+          <div>
+            <Typography.Text strong style={{ display: "block", marginBottom: 8 }}>文档分类</Typography.Text>
+            <Select
+              style={{ width: "100%" }}
+              value={uploadCategory}
+              onChange={setUploadCategory}
+              options={categoryOptions}
+              popupRender={renderCategoryDropdown}
+            />
           </div>
           <div>
             <Typography.Text strong style={{ display: "block", marginBottom: 8 }}>可见范围</Typography.Text>
@@ -417,13 +528,14 @@ export function RagPanel() {
         </Space>
       </Modal>
 
-      <Modal title={editing?.scope === "personal" ? "重命名文档" : "编辑知识库权限"} open={editing !== null} onCancel={() => { if (!saving) setEditing(null); }} footer={null} destroyOnHidden>
+      <Modal title={editing?.scope === "personal" ? "编辑文档信息" : "编辑知识库信息与权限"} open={editing !== null} onCancel={() => { if (!saving) setEditing(null); }} footer={null} destroyOnHidden>
         {editing && (
           <Form
             key={editing.id}
             layout="vertical"
             initialValues={{
               title: editing.title,
+              category: editing.category || defaultCategory,
               scope: editing.scope === "restricted" ? "restricted" : "global",
               user_ids: editing.granted_users.map(u => u.id),
             }}
@@ -433,6 +545,9 @@ export function RagPanel() {
           >
             <Form.Item name="title" label="文档标题" rules={[{ required: true, message: "请输入标题" }]}>
               <Input maxLength={200} />
+            </Form.Item>
+            <Form.Item name="category" label="文档分类" rules={[{ required: true, message: "请选择文档分类" }]}>
+              <Select options={categoryOptions} popupRender={renderCategoryDropdown} />
             </Form.Item>
             {editing.scope !== "personal" && (
               <>
@@ -492,6 +607,7 @@ export function RagPanel() {
               <Space orientation="vertical" size={12} style={{ width: "100%" }}>
                 <Space wrap size={6}>
                   <Tag color={scopeTags[viewerDoc.scope]?.color}>{scopeTags[viewerDoc.scope]?.label}</Tag>
+                  <Tag>{viewerDoc.category || "通用"}</Tag>
                   <Tag>{viewerDoc.chunk_count} 个片段</Tag>
                   <Tag color={viewerDoc.embedding_model ? "cyan" : "default"}>
                     {viewerDoc.embedding_model ? `向量 (${viewerDoc.embedding_model})` : "关键词索引"}

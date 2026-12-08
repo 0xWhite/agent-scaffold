@@ -807,7 +807,9 @@ def test_packages_are_admin_managed_and_keep_the_terms_promised_at_activation(wo
     reply = client.post(plans_url, json=original)
     assert reply.status_code == 201, reply.text
     plan = reply.json()
-    assert client.get("/api/packages").json()["plans"] == [plan]
+    assert client.get("/api/packages").json()["plans"] == [
+        {k: v for k, v in plan.items() if k not in {"name_en", "description_en"}}
+    ]
     activation = {"operation_id": "a" * 32, "plan_id": plan["id"], "note": "试用开通"}
     assert client.post(f"{user_url}/packages", json=activation).status_code == 204
     assert client.post(f"{user_url}/packages", json=activation).status_code == 204

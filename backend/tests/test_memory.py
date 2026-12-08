@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from tests.test_workflow import login, run
 from zomeli.agent_tools import ToolCallItem, ToolTurnResult
-from zomeli.auth import create_user
+from zomeli.auth import create_admin, create_user
 from zomeli.main import create_app
 from zomeli.providers import Model
 from zomeli.schema import migration_config
@@ -198,3 +198,100 @@ def test_memory_llm_auto_extraction_update_and_toggle(tmp_path, monkeypatch):
         assert r2.status_code == 202
         run(app, r2.json()["id"])
         assert len(client.get("/api/memories").json()) == 2
+
+
+def test_admin_memory_management(tmp_path, monkeypatch):
+    app = _setup(tmp_path, monkeypatch)
+    with app.state.sessions.begin() as db:
+        create_admin(db, "admin@example.com", "admin-pass-123")
+    with TestClient(app) as client:
+        login(client, "alice")
+        created = client.post("/api/memories", json={"category": "preference", "content": "喜欢极简风格文案"}).json()
+
+        assert client.post(
+            "/api/auth/admin/login",
+            json={"email": "admin@example.com", "password": "admin-pass-123"},
+        ).status_code == 200
+        res = client.get("/api/admin/memories?q=alice")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["summary"]["total"] == 1
+        assert body["summary"]["users_with_memories"] == 1
+        assert len(body["items"]) == 1
+        item = body["items"][0]
+        assert item["id"] == created["id"]
+        assert item["user_email"] == "alice@example.com"
+        assert item["user_auto_extract"] is True
+
+        # Toggle user's auto_extract setting from admin
+        toggle = client.patch(f"/api/admin/memories/users/{item['user_id']}/settings", json={"auto_extract": False})
+        assert toggle.status_code == 200
+        assert toggle.json()["auto_extract"] is False
+
+        # Edit memory from admin
+        patched = client.patch(
+            f"/api/admin/memories/{item['id']}",
+            json={"category": "profile", "content": "偏好极简风格", "enabled": False},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["category"] == "profile"
+        assert patched.json()["enabled"] is False
+        assert patched.json()["user_auto_extract"] is False
+
+        # Delete memory from admin
+        assert client.delete(f"/api/admin/memories/{item['id']}").status_code == 204
+        assert client.get("/api/admin/memories").json()["summary"]["total"] == 0
+
+
+def test_memory_categories_crud_localization_and_guards(tmp_path, monkeypatch):
+    app = _setup(tmp_path, monkeypatch)
+    with app.state.sessions.begin() as db:
+        create_admin(db, "admin@example.com", "admin-pass-123")
+    with TestClient(app) as client:
+        login(client, "alice")
+        assert client.post(
+            "/api/auth/admin/login",
+            json={"email": "admin@example.com", "password": "admin-pass-123"},
+        ).status_code == 200
+
+        # Seeded 5 default categories exist and localize properly
+        cats_en = client.get("/api/memory-categories", headers={"Accept-Language": "en"}).json()
+        assert len(cats_en) == 5
+        assert any(c["key"] == "preference" and c["label"] == "Preferences" for c in cats_en)
+
+        # Admin creates custom category (auto-slugifies key from name_en)
+        created = client.post(
+            "/api/admin/memory-categories",
+            json={"name": "品牌调性", "name_en": "Brand Voice", "sort_order": 5},
+        )
+        assert created.status_code == 201, created.text
+        cat = created.json()
+        assert cat["key"] == "brand_voice"
+
+        # User can save a memory using the new custom category
+        mem = client.post(
+            "/api/memories",
+            json={"category": "brand_voice", "content": "文案保持克制理性，不堆砌感叹号"},
+        )
+        assert mem.status_code == 201, mem.text
+        mem_id = mem.json()["id"]
+
+        # In-use category cannot be deleted
+        assert client.delete(f"/api/admin/memory-categories/{cat['id']}").status_code == 409
+
+        # System fallback 'other' cannot be deleted
+        other = next(c for c in client.get("/api/admin/memory-categories").json() if c["key"] == "other")
+        assert other["system"] is True
+        assert client.delete(f"/api/admin/memory-categories/{other['id']}").status_code == 409
+
+        # Rename custom category works
+        renamed = client.patch(
+            f"/api/admin/memory-categories/{cat['id']}",
+            json={"name": "品牌风格", "name_en": "Brand Style"},
+        )
+        assert renamed.status_code == 200
+        assert renamed.json()["name_en"] == "Brand Style"
+
+        # After removing the memory, deleting custom category succeeds
+        assert client.delete(f"/api/admin/memories/{mem_id}").status_code == 204
+        assert client.delete(f"/api/admin/memory-categories/{cat['id']}").status_code == 204
